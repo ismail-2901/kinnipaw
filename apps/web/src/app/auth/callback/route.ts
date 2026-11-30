@@ -1,7 +1,12 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { NextResponse, type NextRequest } from 'next/server';
-import { parseEmailOtpType, sanitizeRedirectPath } from '@/lib/auth/callback';
+import {
+  parseEmailOtpType,
+  resolveAuthRedirectPath,
+} from '@/lib/auth/callback';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
@@ -9,7 +14,8 @@ export async function GET(request: NextRequest) {
   const tokenHash = searchParams.get('token_hash');
   const typeParam = searchParams.get('type');
   const authError = searchParams.get('error') || searchParams.get('error_code');
-  const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/animals');
+  const otpType = parseEmailOtpType(typeParam);
+  const nextPath = resolveAuthRedirectPath(searchParams.get('next'), otpType);
 
   if (authError) {
     const signInErrorUrl = new URL('/sign-in', origin);
@@ -50,7 +56,6 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const otpType = parseEmailOtpType(typeParam);
   if (tokenHash && otpType) {
     const { error } = await supabase.auth.verifyOtp({
       type: otpType,

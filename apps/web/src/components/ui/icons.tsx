@@ -297,3 +297,14 @@ export function ActivityIcon({ size = 20, className }: IconProps) {
     </svg>
   );
 }
+
+export function KeyIcon({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <circle cx="7.5" cy="15.5" r="4" />
+      <path d="m10.4 12.6 8.1-8.1" />
+      <path d="m16 7 2.5 2.5" />
+      <path d="m13.5 9.5 2 2" />
+    </svg>
+  );
+}

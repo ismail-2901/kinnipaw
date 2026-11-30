@@ -148,9 +148,14 @@ export default function SignInPage() {
           </div>
 
           <div>
-            <label htmlFor="signin-password" className="block text-xs font-bold uppercase tracking-wider text-[#36453E] mb-1.5">
-              Password
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label htmlFor="signin-password" className="block text-xs font-bold uppercase tracking-wider text-[#36453E]">
+                Password
+              </label>
+              <Link href="/forgot-password" className="text-xs font-semibold text-[#245B45] hover:underline">
+                Forgot password?
+              </Link>
+            </div>
             <input
               id="signin-password"
               type="password"

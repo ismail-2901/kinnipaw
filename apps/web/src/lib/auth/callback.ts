@@ -75,3 +75,42 @@ export function formatSignUpErrorMessage(
   if (msg) return msg;
   return 'Registration could not be completed. Please try again.';
 }
+
+/**
+ * Resolves the post-callback destination path, defaulting password recovery flows
+ * to `/reset-password` when `next` is omitted.
+ */
+export function resolveAuthRedirectPath(
+  nextPath: string | null | undefined,
+  otpType: AllowedEmailOtpType | null
+): string {
+  const defaultPath = otpType === 'recovery' ? '/reset-password' : '/animals';
+  return sanitizeRedirectPath(nextPath, defaultPath);
+}
+
+/**
+ * Maps Supabase password recovery request errors to clear user-facing guidance.
+ */
+export function formatPasswordResetErrorMessage(
+  message?: string | null,
+  status?: number
+): string {
+  const msg = (message || '').trim();
+  const lower = msg.toLowerCase();
+
+  if (
+    status === 429 ||
+    lower.includes('rate limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('for security purposes')
+  ) {
+    return 'Too many reset requests. Please wait a minute before requesting another password reset email.';
+  }
+
+  if (lower.includes('smtp') || lower.includes('error sending recovery email')) {
+    return 'Auth email server could not send the password reset email right now. Please try again shortly.';
+  }
+
+  if (msg) return msg;
+  return 'Unable to send password reset email. Please try again.';
+}

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatPasswordResetErrorMessage,
   formatSignUpErrorMessage,
   isUnconfirmedEmailError,
   parseEmailOtpType,
+  resolveAuthRedirectPath,
   sanitizeRedirectPath,
 } from '../callback';
 
@@ -45,6 +47,23 @@ describe('auth callback and registration helpers', () => {
     );
     expect(formatSignUpErrorMessage('User already registered')).toContain(
       'already exists'
+    );
+  });
+
+  it('defaults password recovery redirects to /reset-password when next is missing', () => {
+    expect(resolveAuthRedirectPath(null, 'recovery')).toBe('/reset-password');
+    expect(resolveAuthRedirectPath('/reset-password', 'recovery')).toBe('/reset-password');
+    expect(resolveAuthRedirectPath('https://evil.com', 'recovery')).toBe('/reset-password');
+    expect(resolveAuthRedirectPath(null, 'signup')).toBe('/animals');
+    expect(resolveAuthRedirectPath('/profile', 'signup')).toBe('/profile');
+  });
+
+  it('formats password reset rate-limit and SMTP errors clearly', () => {
+    expect(formatPasswordResetErrorMessage('For security purposes, you can only request this after 52 seconds.')).toContain(
+      'wait a minute'
+    );
+    expect(formatPasswordResetErrorMessage('Error sending recovery email', 500)).toContain(
+      'email server'
     );
   });
 });
