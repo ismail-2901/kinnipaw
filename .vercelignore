@@ -1,0 +1,36 @@
+# Dependencies
+node_modules
+**/node_modules
+
+# Build artifacts
+**/.next/cache
+**/.turbo
+**/dist
+**/build
+
+# Local Supabase
+supabase/.branches
+supabase/.temp
+
+# Test artifacts
+coverage
+**/.nyc_output
+**/playwright-report
+**/test-results
+
+# Dev tools
+.git
+**/.git
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local env files
+.env.local
+.env.*.local
+apps/web/.env.local
