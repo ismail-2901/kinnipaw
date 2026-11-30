@@ -61,22 +61,14 @@ export async function POST(request: NextRequest) {
     if (supabase && userId) {
       const promptHash = crypto.createHash('sha256').update(cleanQuery).digest('hex').slice(0, 32);
       const { error: jobErr } = await supabase.from('ai_jobs').insert({
-        job_type: 'pet_care_assistant',
+        job_type: 'care_tip',
+        provider: aiResponse.provider_used,
+        model: 'rules-knowledge-v2',
         status: 'completed',
         requested_by: userId,
-        input_payload: {
-          prompt_sha256: promptHash,
-          species: aiResponse.resolved_species,
-          detected_language: aiResponse.detected_language,
-        },
-        output_payload: {
-          is_emergency: aiResponse.is_emergency,
-          emergency_level: aiResponse.emergency_level,
-          topics: aiResponse.matched_topics,
-          provider_used: aiResponse.provider_used,
-        },
-        provider_name: aiResponse.provider_used,
+        input_summary: `sha256:${promptHash} species:${aiResponse.resolved_species} lang:${aiResponse.detected_language} emergency:${aiResponse.is_emergency}`,
         tokens_used: 0,
+        completed_at: new Date().toISOString(),
       });
       if (jobErr) {
         logServerError('ai/care-assistant:audit', requestId, jobErr);

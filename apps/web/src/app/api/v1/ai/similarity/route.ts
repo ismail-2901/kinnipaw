@@ -83,13 +83,14 @@ export async function POST(request: NextRequest) {
     const { data: job, error: jobErr } = await supabase
       .from('ai_jobs')
       .insert({
-        job_type: 'lost_found_similarity',
+        job_type: 'lost_found_match',
+        provider: 'kinnipaw-matcher-v2',
+        model: 'heuristic-multifactor-v2',
         status: 'completed',
         requested_by: user.id,
-        input_payload: { lost_post_id, candidate_post_id },
-        output_payload: { score: result.score, breakdown: result.breakdown },
-        provider_name: 'kinnipaw-matcher-v2',
+        input_summary: `lost:${lost_post_id} candidate:${candidate_post_id} score:${result.score}`,
         tokens_used: 0,
+        completed_at: new Date().toISOString(),
       })
       .select('id')
       .single();
@@ -101,11 +102,11 @@ export async function POST(request: NextRequest) {
     if (job) {
       const { error: candErr } = await supabase.from('ai_match_candidates').insert({
         ai_job_id: job.id,
-        source_post_id: lost_post_id,
+        lost_post_id,
         candidate_post_id,
-        similarity_score: result.score,
-        reasoning: result.reasons.join('; '),
-        review_status: 'pending_human_review',
+        confidence_score: result.score,
+        reasoning_summary: result.reasons.join('; '),
+        candidate_status: 'pending_review',
       });
       if (candErr) {
         logServerError('ai/similarity:candidate', requestId, candErr);

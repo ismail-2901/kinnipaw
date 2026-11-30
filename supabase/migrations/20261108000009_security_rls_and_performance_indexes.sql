@@ -459,7 +459,7 @@ CREATE POLICY "Users can insert AI match candidates for accessible posts"
   WITH CHECK (
     EXISTS (
       SELECT 1 FROM public.lost_found_posts lfp
-      WHERE lfp.id = ai_match_candidates.source_post_id
+      WHERE lfp.id = ai_match_candidates.lost_post_id
         AND (lfp.reporter_id = auth.uid() OR lfp.status = 'active')
     )
   );

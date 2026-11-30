@@ -63,16 +63,13 @@ export async function POST(request: NextRequest) {
 
     const { error: jobErr } = await supabase.from('ai_jobs').insert({
       job_type: 'listing_assist',
+      provider: 'kinnipaw-listing-v2',
+      model: 'rules-listing-v2',
       status: 'completed',
       requested_by: user.id,
-      input_payload: {
-        species: sanitizeInput(parsed.data.species),
-        has_breed: Boolean(parsed.data.breed),
-        trait_count: parsed.data.traits?.length ?? 0,
-      },
-      output_payload: { generated: true },
-      provider_name: 'kinnipaw-listing-v2',
+      input_summary: `species:${sanitizeInput(parsed.data.species)} traits:${parsed.data.traits?.length ?? 0}`,
       tokens_used: 0,
+      completed_at: new Date().toISOString(),
     });
 
     if (jobErr) {
