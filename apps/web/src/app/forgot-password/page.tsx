@@ -9,6 +9,13 @@ import { AlertTriangleIcon, CheckCircleIcon, KeyIcon, PawIcon, ShieldCheckIcon }
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
+  const [linkExpiredMsg] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const p = new URLSearchParams(window.location.search);
+    return p.get('reset_error') === 'link_expired'
+      ? 'Your reset link has expired or was already used. Request a new one below.'
+      : null;
+  });
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -59,6 +66,12 @@ export default function ForgotPasswordPage() {
             Enter your email and we&apos;ll send you a reset link.
           </p>
         </div>
+
+        {linkExpiredMsg && (
+          <GlassAlert tone="warning" icon={<AlertTriangleIcon size={16} />} className="mb-5">
+            {linkExpiredMsg}
+          </GlassAlert>
+        )}
 
         {errorMsg && (
           <GlassAlert tone="danger" icon={<AlertTriangleIcon size={16} />} className="mb-5">

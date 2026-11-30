@@ -54,6 +54,8 @@ export async function GET(request: NextRequest) {
     if (!error) {
       return response;
     }
+    // PKCE code exchange failed — log for diagnostics then fall through to token_hash
+    console.warn('[auth/callback] exchangeCodeForSession failed:', error.message, '| otpType:', otpType, '| nextPath:', nextPath);
   }
 
   if (tokenHash && otpType) {
@@ -64,9 +66,16 @@ export async function GET(request: NextRequest) {
     if (!error) {
       return response;
     }
+    console.warn('[auth/callback] verifyOtp failed:', error.message, '| otpType:', otpType);
   }
 
-  const fallbackUrl = new URL('/sign-in', origin);
-  fallbackUrl.searchParams.set('auth_error', 'verification_failed');
+  // Both paths failed — redirect to sign-in with contextual error
+  const isRecovery = otpType === 'recovery' || typeParam === 'recovery';
+  const fallbackUrl = new URL(isRecovery ? '/forgot-password' : '/sign-in', origin);
+  if (!isRecovery) {
+    fallbackUrl.searchParams.set('auth_error', 'verification_failed');
+  } else {
+    fallbackUrl.searchParams.set('reset_error', 'link_expired');
+  }
   return NextResponse.redirect(fallbackUrl);
 }
