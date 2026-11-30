@@ -1,0 +1,77 @@
+export const ALLOWED_EMAIL_OTP_TYPES = [
+  'signup',
+  'invite',
+  'magiclink',
+  'recovery',
+  'email_change',
+  'email',
+] as const;
+
+export type AllowedEmailOtpType = (typeof ALLOWED_EMAIL_OTP_TYPES)[number];
+
+/**
+ * Sanitizes a post-authentication redirect path to prevent open redirects.
+ */
+export function sanitizeRedirectPath(
+  nextPath: string | null | undefined,
+  fallback = '/animals'
+): string {
+  if (!nextPath) return fallback;
+  const trimmed = nextPath.trim();
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('/\\') ||
+    trimmed.includes('://') ||
+    /[\r\n\0]/.test(trimmed)
+  ) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+export function parseEmailOtpType(
+  value: string | null | undefined
+): AllowedEmailOtpType | null {
+  if (!value) return null;
+  const normalized = value.trim().toLowerCase();
+  return (ALLOWED_EMAIL_OTP_TYPES as readonly string[]).includes(normalized)
+    ? (normalized as AllowedEmailOtpType)
+    : null;
+}
+
+export function isUnconfirmedEmailError(message?: string | null): boolean {
+  if (!message) return false;
+  return /email\s*not\s*confirmed/i.test(message);
+}
+
+export function formatSignUpErrorMessage(
+  message?: string | null,
+  status?: number
+): string {
+  const msg = (message || '').trim();
+  const lower = msg.toLowerCase();
+
+  if (
+    status === 429 ||
+    lower.includes('rate limit') ||
+    lower.includes('too many requests')
+  ) {
+    return 'Email sending rate limit reached on the auth mail server. Please wait a bit or configure custom SMTP in Supabase.';
+  }
+
+  if (
+    lower.includes('not authorized') ||
+    lower.includes('error sending confirmation email') ||
+    lower.includes('smtp')
+  ) {
+    return 'Auth email server could not send the verification mail to this address yet. Custom SMTP with a verified sender domain is required in Supabase Auth.';
+  }
+
+  if (lower.includes('already registered') || lower.includes('already exists')) {
+    return 'An account with this email already exists. Try signing in or resending the verification link.';
+  }
+
+  if (msg) return msg;
+  return 'Registration could not be completed. Please try again.';
+}

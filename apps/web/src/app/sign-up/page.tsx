@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { formatSignUpErrorMessage } from '@/lib/auth/callback';
 import { GlassAlert, GlassButton, GlassCard, GlassPageContainer } from '@/components/ui/liquid';
 import { AlertTriangleIcon, CheckCircleIcon, PawIcon, ShieldCheckIcon } from '@/components/ui/icons';
 
@@ -15,35 +16,89 @@ export default function SignUpPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [canResend, setCanResend] = useState(false);
+  const [resending, setResending] = useState(false);
+
+  const getEmailRedirectUrl = () =>
+    typeof window !== 'undefined' ? `${window.location.origin}/auth/callback?next=/animals` : undefined;
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = displayName.trim();
+    if (!cleanName || cleanName.length < 2) {
+      setErrorMsg('Please enter a display name with at least 2 characters.');
+      return;
+    }
+
     setLoading(true);
     setErrorMsg(null);
     setSuccessMsg(null);
+    setCanResend(false);
 
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.signUp({
-        email,
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
         password,
         options: {
+          emailRedirectTo: getEmailRedirectUrl(),
           data: {
-            display_name: displayName,
+            display_name: cleanName,
             preferred_locale: 'en',
           },
         },
       });
 
       if (error) {
-        setErrorMsg(error.message);
+        setErrorMsg(formatSignUpErrorMessage(error.message, error.status));
+        if (/already/i.test(error.message)) {
+          setCanResend(true);
+        }
+      } else if (data?.session) {
+        router.push('/animals');
+        router.refresh();
+      } else if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setErrorMsg(
+          'An account with this email already exists. If it is not verified yet, you can resend the confirmation email below or sign in.'
+        );
+        setCanResend(true);
       } else {
-        setSuccessMsg('Registration successful! Please check your email to verify your account or proceed to sign in.');
+        setSuccessMsg(
+          `Verification link sent to ${cleanEmail}. Check your inbox (and spam folder) and click the link to activate your account.`
+        );
+        setCanResend(true);
       }
     } catch {
       setErrorMsg('Unable to reach registration service. Please check your connection and try again.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendConfirmation = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return;
+    setResending(true);
+    setErrorMsg(null);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+        options: {
+          emailRedirectTo: getEmailRedirectUrl(),
+        },
+      });
+      if (error) {
+        setErrorMsg(formatSignUpErrorMessage(error.message, error.status));
+      } else {
+        setSuccessMsg(`Verification email re-sent to ${cleanEmail}. Please check your inbox.`);
+      }
+    } catch {
+      setErrorMsg('Unable to resend verification email right now.');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -68,20 +123,42 @@ export default function SignUpPage() {
 
         {errorMsg && (
           <GlassAlert tone="danger" icon={<AlertTriangleIcon size={16} />} className="mb-5">
-            {errorMsg}
+            <p>{errorMsg}</p>
+            {canResend && (
+              <button
+                type="button"
+                disabled={resending}
+                onClick={handleResendConfirmation}
+                className="mt-2 font-bold text-[#991B1B] underline cursor-pointer disabled:opacity-60"
+              >
+                {resending ? 'Sending...' : 'Resend verification email →'}
+              </button>
+            )}
           </GlassAlert>
         )}
 
         {successMsg && (
           <GlassAlert tone="success" icon={<CheckCircleIcon size={16} />} className="mb-5">
             <p>{successMsg}</p>
-            <button
-              type="button"
-              onClick={() => router.push('/sign-in')}
-              className="mt-2 font-bold text-[#245B45] underline cursor-pointer"
-            >
-              Go to Sign In →
-            </button>
+            <div className="mt-2 flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => router.push('/sign-in')}
+                className="font-bold text-[#245B45] underline cursor-pointer"
+              >
+                Go to Sign In →
+              </button>
+              {canResend && (
+                <button
+                  type="button"
+                  disabled={resending}
+                  onClick={handleResendConfirmation}
+                  className="font-semibold text-[#36453E] underline cursor-pointer disabled:opacity-60"
+                >
+                  {resending ? 'Resending...' : 'Resend email'}
+                </button>
+              )}
+            </div>
           </GlassAlert>
         )}
 

@@ -1,33 +1,55 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { formatSignUpErrorMessage, isUnconfirmedEmailError } from '@/lib/auth/callback';
 import { GlassAlert, GlassButton, GlassCard, GlassPageContainer } from '@/components/ui/liquid';
-import { AlertTriangleIcon, LogInIcon, PawIcon, ShieldCheckIcon } from '@/components/ui/icons';
+import { AlertTriangleIcon, CheckCircleIcon, LogInIcon, PawIcon, ShieldCheckIcon } from '@/components/ui/icons';
 
 export default function SignInPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [resending, setResending] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const authError = params.get('auth_error');
+    if (authError) {
+      setErrorMsg(
+        authError === 'otp_expired'
+          ? 'Your verification link has expired. Enter your email below or sign up again to request a new link.'
+          : 'Email verification link could not be completed. Please sign in or request a new verification link.'
+      );
+    }
+  }, []);
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
     setLoading(true);
     setErrorMsg(null);
+    setInfoMsg(null);
+    setNeedsVerification(false);
 
     try {
       const supabase = createClient();
       const { error } = await supabase.auth.signInWithPassword({
-        email,
+        email: cleanEmail,
         password,
       });
 
       if (error) {
         setErrorMsg(error.message);
+        if (isUnconfirmedEmailError(error.message)) {
+          setNeedsVerification(true);
+        }
       } else {
         router.push('/animals');
         router.refresh();
@@ -36,6 +58,34 @@ export default function SignInPage() {
       setErrorMsg('Unable to connect to authentication service. Please check your connection and try again.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return;
+    setResending(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+        options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/animals`,
+        },
+      });
+      if (error) {
+        setErrorMsg(formatSignUpErrorMessage(error.message, error.status));
+      } else {
+        setNeedsVerification(false);
+        setInfoMsg(`Verification email re-sent to ${cleanEmail}. Check your inbox and click the link.`);
+      }
+    } catch {
+      setErrorMsg('Unable to resend verification email right now.');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -60,7 +110,23 @@ export default function SignInPage() {
 
         {errorMsg && (
           <GlassAlert tone="danger" icon={<AlertTriangleIcon size={16} />} className="mb-5">
-            {errorMsg}
+            <p>{errorMsg}</p>
+            {needsVerification && email.trim() && (
+              <button
+                type="button"
+                disabled={resending}
+                onClick={handleResendVerification}
+                className="mt-2 font-bold text-[#991B1B] underline cursor-pointer disabled:opacity-60"
+              >
+                {resending ? 'Sending...' : 'Resend verification email →'}
+              </button>
+            )}
+          </GlassAlert>
+        )}
+
+        {infoMsg && (
+          <GlassAlert tone="success" icon={<CheckCircleIcon size={16} />} className="mb-5">
+            {infoMsg}
           </GlassAlert>
         )}
 
