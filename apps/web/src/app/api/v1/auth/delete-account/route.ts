@@ -1,9 +1,30 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { type NextRequest } from 'next/server';
+import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
-import { createSuccessResponse, createErrorResponse } from '@kinnipaw/contracts';
+import {
+  apiError,
+  apiOk,
+  CACHE_PRIVATE_NO_STORE,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseJsonBody,
+} from '@/lib/api/http';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
 
-export async function POST(req: NextRequest) {
-  const requestId = crypto.randomUUID();
+const deleteAccountSchema = z
+  .object({
+    confirm: z.boolean().optional(),
+    confirm_text: z.string().optional(),
+  })
+  .refine((data) => data.confirm === true || data.confirm_text === 'DELETE', {
+    message:
+      'Account deletion requires explicit confirmation ({ confirm: true } or { confirm_text: "DELETE" }).',
+  });
+
+export async function POST(request: NextRequest) {
+  const requestId = createRequestId();
+
   try {
     const supabase = await createClient();
     const {
@@ -12,61 +33,96 @@ export async function POST(req: NextRequest) {
     } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required to delete account', requestId),
-        { status: 401 }
+      return apiError(
+        'UNAUTHENTICATED',
+        'Authentication required to delete account.',
+        requestId,
+        401
       );
     }
 
-    // 1. Audit log the deletion request
-    await supabase.from('audit_logs').insert({
-      actor_id: user.id,
-      action: 'account_deletion_requested',
-      target_type: 'user',
-      target_id: user.id,
-      details: {
-        reason: 'User self-service data deletion request',
-        timestamp: new Date().toISOString(),
-      },
-    });
+    const rl = enforceRateLimit(
+      request,
+      'auth.delete-account.post',
+      RATE_LIMIT_PRESETS.auth,
+      requestId,
+      user.id
+    );
+    if (rl.response) return rl.response;
 
-    // 2. Deactivate device tokens
-    await supabase
-      .from('device_tokens')
-      .update({ is_active: false })
-      .eq('user_id', user.id);
+    const parsed = await parseJsonBody(request, deleteAccountSchema, requestId);
+    if (!parsed.ok) return parsed.response;
 
-    // 3. Mark user profile as deactivated / anonymized
+    const requestedAt = new Date().toISOString();
+
+    // 1. Deactivate and anonymize user profile using canonical columns
     const { error: updateError } = await supabase
       .from('profiles')
       .update({
-        display_name: 'Former Member',
-        bio: '[Account Deleted]',
-        avatar_url: null,
+        avatar_path: null,
+        bio: null,
+        account_status: 'deactivated',
+        display_name: 'Deactivated User',
       })
       .eq('id', user.id);
 
     if (updateError) {
-      return NextResponse.json(
-        createErrorResponse('DATABASE_ERROR', updateError.message, requestId),
-        { status: 500 }
+      logServerError('auth.delete-account.profile', requestId, updateError);
+      return apiError(
+        'DATABASE_ERROR',
+        'Failed to deactivate account.',
+        requestId,
+        500,
+        undefined,
+        rl.headers
       );
     }
 
-    return NextResponse.json(
-      createSuccessResponse(
-        {
-          deleted: true,
-          message: 'Account deletion and data anonymization successfully initiated.',
-        },
-        requestId
-      ),
-      { status: 200 }
+    // 2. Remove registered push notification device tokens
+    const { error: tokenError } = await supabase
+      .from('device_tokens')
+      .delete()
+      .eq('user_id', user.id);
+
+    if (tokenError) {
+      logServerError('auth.delete-account.device-tokens', requestId, tokenError);
+    }
+
+    // 3. Record canonical immutable audit log entry
+    const { error: auditError } = await supabase.from('audit_logs').insert({
+      actor_id: user.id,
+      action: 'account.deactivated',
+      subject_type: 'profile',
+      subject_id: user.id,
+      payload: {
+        requested_at: requestedAt,
+      },
+    });
+
+    if (auditError) {
+      logServerError('auth.delete-account.audit', requestId, auditError);
+    }
+
+    // 4. Best-effort session sign-out
+    try {
+      await supabase.auth.signOut();
+    } catch (signOutErr) {
+      logServerError('auth.delete-account.signout', requestId, signOutErr);
+    }
+
+    return apiOk(
+      {
+        deleted: true,
+        message: 'Account deletion and data anonymization completed.',
+      },
+      requestId,
+      {
+        cacheControl: CACHE_PRIVATE_NO_STORE,
+        headers: rl.headers,
+      }
     );
-  } catch (err: any) {
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_ERROR', err.message || 'Failed to delete account', requestId),
-      { status: 500 }
-    );
+  } catch (err: unknown) {
+    logServerError('auth.delete-account.post', requestId, err);
+    return apiError('INTERNAL_ERROR', 'Failed to delete account.', requestId, 500);
   }
 }

@@ -8,9 +8,10 @@ describe('Format and Privacy Utilities', () => {
     expect(slugify('  Dhaka Stray Cat Care  ')).toBe('dhaka-stray-cat-care');
   });
 
-  it('sanitizeInput should strip HTML tags', () => {
+  it('sanitizeInput should strip HTML tags while preserving benign math comparisons', () => {
     expect(sanitizeInput('<script>alert("xss")</script>Hello Animal Guardian')).toBe('Hello Animal Guardian');
     expect(sanitizeInput('<b>Bold Name</b>')).toBe('Bold Name');
+    expect(sanitizeInput('Puppy weight < 2kg and age > 6 weeks')).toBe('Puppy weight < 2kg and age > 6 weeks');
   });
 
   it('fuzzifyCoordinates should coarsen location to ~2 decimal places for privacy', () => {

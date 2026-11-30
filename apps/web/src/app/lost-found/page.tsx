@@ -1,13 +1,67 @@
 import React from 'react';
 import Link from 'next/link';
+import { formatBdDate } from '@kinnipaw/utils';
 import { createClient } from '@/lib/supabase/server';
+import {
+  GlassAlert,
+  GlassBadge,
+  GlassCard,
+  GlassEmptyState,
+  GlassHero,
+  GlassLinkButton,
+  GlassPageContainer,
+} from '@/components/ui/liquid';
+import {
+  ActivityIcon,
+  AlertTriangleIcon,
+  ArrowRightIcon,
+  CalendarIcon,
+  CheckCircleIcon,
+  LockIcon,
+  MapPinIcon,
+  PawIcon,
+  PlusIcon,
+  SearchIcon,
+} from '@/components/ui/icons';
 
 interface LostFoundPageProps {
   searchParams: Promise<{ type?: string; species?: string; area?: string }>;
 }
 
+interface SpeciesRel {
+  common_name?: string | null;
+  name?: string | null;
+}
+
+interface AnimalRel {
+  name?: string | null;
+  sex?: string | null;
+  breeds?: { name?: string | null } | { name?: string | null }[] | null;
+}
+
+interface ReporterRel {
+  display_name?: string | null;
+  city?: string | null;
+  area_label?: string | null;
+}
+
+interface LostFoundPostRow {
+  id: string;
+  report_type: string;
+  description: string;
+  last_seen_area_label?: string | null;
+  incident_date: string;
+  status: string;
+  media_paths?: unknown;
+  created_at: string;
+  reporter?: ReporterRel | ReporterRel[] | null;
+  species?: SpeciesRel | SpeciesRel[] | null;
+  animal?: AnimalRel | AnimalRel[] | null;
+}
+
 export default async function LostFoundPage({ searchParams }: LostFoundPageProps) {
-  const { type = 'lost', species, area } = await searchParams;
+  const { type, species, area } = await searchParams;
+  const reportType: 'lost' | 'found' = type === 'found' ? 'found' : 'lost';
   const supabase = await createClient();
 
   let query = supabase
@@ -21,162 +75,177 @@ export default async function LostFoundPage({ searchParams }: LostFoundPageProps
       status,
       media_paths,
       created_at,
-      reporter:profiles(display_name, city, area_label),
-      species:species(common_name),
+      reporter:profiles!lost_found_posts_reporter_id_fkey(display_name, city, area_label),
+      species:species(common_name, name),
       animal:animals(name, sex, breeds(name))
     `)
-    .eq('report_type', type)
-    .order('created_at', { ascending: false });
+    .eq('status', 'active')
+    .eq('report_type', reportType)
+    .order('created_at', { ascending: false })
+    .limit(36);
 
   if (area) {
     query = query.ilike('last_seen_area_label', `%${area}%`);
   }
 
-  const { data: posts } = await query;
-  const rawPosts = (posts as any[]) || [];
+  const { data: posts, error } = await query;
+  const rawPosts = (posts as unknown as LostFoundPostRow[]) || [];
 
-  // Filter by species if requested
   const items = rawPosts.filter((p) => {
     if (!species || species === 'all') return true;
     const sp = Array.isArray(p.species) ? p.species[0] : p.species;
-    return sp?.common_name?.toLowerCase() === species.toLowerCase();
+    const label = sp?.common_name || sp?.name || '';
+    return label.toLowerCase() === species.toLowerCase();
   });
 
-  return (
-    <div className="min-h-screen bg-[#FAF9F6]">
-      {/* Header */}
-      <header className="border-b border-[#E8E6E0] bg-white px-6 py-4">
-        <div className="mx-auto flex max-w-6xl items-center justify-between">
-          <div className="flex items-center gap-6">
-            <Link href="/" className="text-2xl font-black text-[#245B45]">
-              KINNIPAW
-            </Link>
-            <nav className="hidden md:flex items-center gap-4 text-sm font-medium text-[#252A27]">
-              <Link href="/feed" className="hover:text-[#245B45]">Feed</Link>
-              <Link href="/adoption" className="hover:text-[#245B45]">Adopt</Link>
-              <Link href="/lost-found" className="text-[#245B45] font-bold">Lost & Found</Link>
-              <Link href="/rescue" className="hover:text-[#245B45]">Rescue</Link>
-            </nav>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link
-              href="/lost-found/new"
-              className="rounded-lg bg-[#D98769] px-4 py-2 text-sm font-bold text-white hover:bg-[#C27357] transition shadow-sm"
-            >
-              + Report Lost or Found
-            </Link>
-          </div>
-        </div>
-      </header>
+  const buildFilterHref = (nextType: 'lost' | 'found') => {
+    const params = new URLSearchParams({ type: nextType });
+    if (species) params.set('species', species);
+    if (area) params.set('area', area);
+    return `/lost-found?${params.toString()}`;
+  };
 
-      {/* Hero Banner */}
-      <div className="bg-[#252A27] text-white px-6 py-10">
-        <div className="mx-auto max-w-6xl">
-          <span className="inline-block rounded-full bg-[#D98769] px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
+  return (
+    <GlassPageContainer className="space-y-6 sm:space-y-8">
+      {/* Liquid Glass Hero */}
+      <GlassHero
+        eyebrow={
+          <GlassBadge tone="dark" icon={<SearchIcon size={13} />}>
             Community Reunion Network
-          </span>
-          <h1 className="mt-3 text-3xl font-black sm:text-4xl">
-            Lost & Found Animals
-          </h1>
-          <p className="mt-2 max-w-2xl text-gray-300 text-sm">
-            Quickly reunite separated companions with their families. Strict location privacy: coarse neighborhood labels only, never exact private addresses.
-          </p>
+          </GlassBadge>
+        }
+        title="Lost & Found Animals"
+        description="Quickly reunite separated animals with their families. Strict location privacy: coarse neighborhood labels only, never exact private addresses."
+        actions={
+          <GlassLinkButton href="/lost-found/new" variant="warm" size="md">
+            <PlusIcon size={16} />
+            <span>Report Lost or Found</span>
+          </GlassLinkButton>
+        }
+      />
+
+      {/* Toggle Lost vs Found + Privacy Indicator */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Lost and found report categories"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <Link
+            href={buildFilterHref('lost')}
+            role="tab"
+            aria-selected={reportType === 'lost'}
+            className={`liquid-pill ${reportType === 'lost' ? 'liquid-pill-danger' : ''}`}
+          >
+            <AlertTriangleIcon size={14} />
+            <span>Lost Animals (Missing)</span>
+          </Link>
+          <Link
+            href={buildFilterHref('found')}
+            role="tab"
+            aria-selected={reportType === 'found'}
+            className={`liquid-pill ${reportType === 'found' ? 'liquid-pill-active' : ''}`}
+          >
+            <CheckCircleIcon size={14} />
+            <span>Found Animals (Spotted / Sheltered)</span>
+          </Link>
         </div>
+
+        <GlassBadge tone="sage" icon={<LockIcon size={12} />}>
+          Coarse Neighborhood Labels Only
+        </GlassBadge>
       </div>
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-6 py-8">
-        {/* Toggle Lost vs Found */}
-        <div className="mb-6 flex border-b border-[#E8E6E0]">
-          <Link
-            href={`/lost-found?type=lost${species ? `&species=${species}` : ''}`}
-            className={`pb-3 px-6 text-sm font-bold border-b-2 transition ${
-              type === 'lost'
-                ? 'border-[#D98769] text-[#D98769]'
-                : 'border-transparent text-gray-500 hover:text-[#252A27]'
-            }`}
-          >
-            Lost Animals (Missing)
-          </Link>
-          <Link
-            href={`/lost-found?type=found${species ? `&species=${species}` : ''}`}
-            className={`pb-3 px-6 text-sm font-bold border-b-2 transition ${
-              type === 'found'
-                ? 'border-[#245B45] text-[#245B45]'
-                : 'border-transparent text-gray-500 hover:text-[#252A27]'
-            }`}
-          >
-            Found Animals (Spotted / Sheltered)
-          </Link>
-        </div>
+      {error && (
+        <GlassAlert
+          tone="danger"
+          icon={<AlertTriangleIcon size={17} />}
+          title="Unable to load lost & found reports"
+        >
+          We could not retrieve active community reports right now. Please refresh the page or try
+          again shortly.
+        </GlassAlert>
+      )}
 
-        {/* Posts Grid */}
-        {items.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#D5D2CA] bg-white p-12 text-center">
-            <span className="text-4xl">🔍</span>
-            <h2 className="mt-3 text-xl font-bold text-[#252A27]">
-              No {type === 'lost' ? 'lost' : 'found'} reports found
-            </h2>
-            <p className="mt-1 text-sm text-gray-500">
-              There are currently no active reports in this category.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Posts Grid */}
+      {!error && items.length === 0 ? (
+        <GlassEmptyState
+          icon={<SearchIcon size={28} />}
+          title={`No ${reportType === 'lost' ? 'lost' : 'found'} reports found`}
+          description="There are currently no active reports in this category."
+          action={
+            <GlassLinkButton href="/lost-found/new" variant="warm" size="md">
+              <PlusIcon size={16} />
+              <span>Report Lost or Found</span>
+            </GlassLinkButton>
+          }
+        />
+      ) : (
+        !error && (
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((post) => {
               const sp = Array.isArray(post.species) ? post.species[0] : post.species;
+              const speciesLabel = sp?.common_name || sp?.name || 'Animal';
               const an = Array.isArray(post.animal) ? post.animal[0] : post.animal;
+              const isLost = post.report_type === 'lost';
 
               return (
-                <div
+                <GlassCard
                   key={post.id}
-                  className="flex flex-col overflow-hidden rounded-xl border border-[#E8E6E0] bg-white shadow-sm transition hover:shadow-md"
+                  interactive
+                  className="flex h-full flex-col"
                 >
-                  <div className="p-5 flex-1 flex flex-col">
-                    <div className="flex items-center justify-between">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider ${
-                          post.report_type === 'lost'
-                            ? 'bg-red-50 text-red-700 border border-red-200'
-                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        }`}
-                      >
-                        {post.report_type}
-                      </span>
-                      <span className="text-xs text-gray-500">
-                        {new Date(post.incident_date).toLocaleDateString()}
-                      </span>
-                    </div>
-
-                    <h2 className="mt-3 text-lg font-bold text-[#252A27]">
-                      {an?.name || `${sp?.common_name || 'Animal'} reported`}
-                    </h2>
-                    <p className="text-xs font-semibold text-gray-600">
-                      📍 {post.last_seen_area_label || 'Coarse Area'}
-                    </p>
-
-                    <p className="mt-3 line-clamp-3 text-sm text-gray-600 leading-relaxed">
-                      {post.description}
-                    </p>
-
-                    <div className="mt-auto pt-4 flex items-center justify-between border-t border-[#F3F4F6]">
-                      <span className="text-xs text-gray-400 capitalize">
-                        Status: {post.status}
-                      </span>
-                      <Link
-                        href={`/lost-found/${post.id}`}
-                        className="rounded-lg bg-[#245B45] px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-[#1B4736]"
-                      >
-                        View Report & Sightings
-                      </Link>
-                    </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <GlassBadge
+                      tone={isLost ? 'crimson' : 'emerald'}
+                      icon={isLost ? <AlertTriangleIcon size={12} /> : <CheckCircleIcon size={12} />}
+                      className="uppercase tracking-wider"
+                    >
+                      {post.report_type}
+                    </GlassBadge>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-[#4E5D55]">
+                      <CalendarIcon size={13} className="text-[#66856C] shrink-0" />
+                      <span>{formatBdDate(post.incident_date)}</span>
+                    </span>
                   </div>
-                </div>
+
+                  <h2 className="mt-4 text-lg font-bold text-[#17211D] leading-snug break-words">
+                    {an?.name || `${speciesLabel} reported`}
+                  </h2>
+
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs font-semibold text-[#4E5D55]">
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <MapPinIcon size={14} className="text-[#D98769] shrink-0" />
+                      <span className="break-words">{post.last_seen_area_label || 'Coarse Area'}</span>
+                    </span>
+                    {an?.name && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#245B45]/8 px-2 py-0.5 text-[11px] font-semibold text-[#245B45]">
+                        <PawIcon size={11} />
+                        <span>{speciesLabel}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="mt-3 line-clamp-3 text-sm text-[#4E5D55] leading-relaxed break-words">
+                    {post.description}
+                  </p>
+
+                  <div className="mt-auto pt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#245B45]/10">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4E5D55] capitalize">
+                      <ActivityIcon size={13} className="text-[#66856C] shrink-0" />
+                      <span>Status: {post.status}</span>
+                    </span>
+                    <GlassLinkButton href={`/lost-found/${post.id}`} variant="primary" size="sm">
+                      <span>View Report &amp; Sightings</span>
+                      <ArrowRightIcon size={14} />
+                    </GlassLinkButton>
+                  </div>
+                </GlassCard>
               );
             })}
           </div>
-        )}
-      </main>
-    </div>
+        )
+      )}
+    </GlassPageContainer>
   );
 }

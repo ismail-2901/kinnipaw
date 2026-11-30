@@ -2,15 +2,15 @@ import { z } from 'zod';
 
 export const createPostSchema = z.object({
   body: z.string().min(1, 'Post content cannot be empty').max(5000, 'Post content too long'),
-  post_type: z.enum(['general', 'update', 'story', 'question']).default('general'),
-  visibility: z.enum(['public', 'group', 'private']).default('public'),
+  post_type: z.enum(['text', 'media', 'link', 'care_tip']).default('text'),
+  visibility: z.enum(['public', 'followers', 'group_only']).default('public'),
   group_id: z.string().uuid().optional().nullable(),
 });
 
 export const createCommentSchema = z.object({
   post_id: z.string().uuid('Invalid post ID'),
   body: z.string().min(1, 'Comment cannot be empty').max(2000, 'Comment too long'),
-  parent_id: z.string().uuid().optional().nullable(),
+  parent_comment_id: z.string().uuid().optional().nullable(),
 });
 
 export const createContentReportSchema = z.object({

@@ -1,9 +1,58 @@
 import React from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import {
+  GlassAlert,
+  GlassBadge,
+  GlassCard,
+  GlassEmptyState,
+  GlassHero,
+  GlassLinkButton,
+  GlassPageContainer,
+} from '@/components/ui/liquid';
+import {
+  AlertTriangleIcon,
+  ArrowRightIcon,
+  HeartIcon,
+  MapPinIcon,
+  PawIcon,
+  PlusIcon,
+  ShieldCheckIcon,
+} from '@/components/ui/icons';
 
 interface AdoptionPageProps {
   searchParams: Promise<{ species?: string }>;
+}
+
+interface AdoptionListing {
+  id: string;
+  description: string | null;
+  adoption_requirements: string | null;
+  fee_description: string | null;
+  listing_status: string;
+  created_at: string;
+  lister: {
+    display_name: string | null;
+    city: string | null;
+    area_label: string | null;
+  } | null;
+  animal: {
+    id: string;
+    name: string | null;
+    sex: string | null;
+    size_category: string | null;
+    species: { common_name: string | null; slug?: string | null } | null;
+    breed: { name: string | null } | null;
+    media: Array<{ media_url: string; is_primary: boolean }> | null;
+  } | null;
+}
+
+function normalizeSpeciesKey(value?: string | null): string {
+  if (!value) return '';
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-');
 }
 
 export default async function AdoptionPage({ searchParams }: AdoptionPageProps) {
@@ -25,21 +74,25 @@ export default async function AdoptionPage({ searchParams }: AdoptionPageProps) 
         name,
         sex,
         size_category,
-        species:species(common_name),
+        species:species(common_name, slug),
         breed:breeds(name),
         media:animal_media(media_url, is_primary)
       )
     `)
     .eq('listing_status', 'active')
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .limit(36);
 
-  const { data: listings } = await query;
+  const { data: listings, error: listingsError } = await query;
 
-  let filteredListings = (listings as any[]) || [];
-  if (species && species !== 'all') {
-    filteredListings = filteredListings.filter(
-      (l) => l.animal?.species?.common_name?.toLowerCase() === species.toLowerCase()
-    );
+  const normalizedFilter = normalizeSpeciesKey(species);
+  let filteredListings = (listings as unknown as AdoptionListing[] | null) || [];
+  if (normalizedFilter && normalizedFilter !== 'all') {
+    filteredListings = filteredListings.filter((l) => {
+      const commonKey = normalizeSpeciesKey(l.animal?.species?.common_name);
+      const slugKey = normalizeSpeciesKey(l.animal?.species?.slug);
+      return commonKey === normalizedFilter || slugKey === normalizedFilter;
+    });
   }
 
   const speciesFilters = [
@@ -48,66 +101,51 @@ export default async function AdoptionPage({ searchParams }: AdoptionPageProps) 
     { label: 'Cats', value: 'cat' },
     { label: 'Birds', value: 'bird' },
     { label: 'Rabbits', value: 'rabbit' },
+    { label: 'Small Mammals', value: 'small-mammal' },
+    { label: 'Fish', value: 'fish' },
   ];
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6]">
-      {/* Header */}
-      <header className="border-b border-[#E8E6E0] bg-white px-6 py-4">
-        <div className="mx-auto flex max-w-6xl items-center justify-between">
-          <div className="flex items-center gap-6">
-            <Link href="/" className="text-2xl font-black text-[#245B45]">
-              KINNIPAW
-            </Link>
-            <nav className="hidden md:flex items-center gap-4 text-sm font-medium text-[#252A27]">
-              <Link href="/feed" className="hover:text-[#245B45]">Feed</Link>
-              <Link href="/animals" className="hover:text-[#245B45]">My Animals</Link>
-              <Link href="/adoption" className="text-[#245B45] font-bold">Adopt</Link>
-            </nav>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link
-              href="/animals"
-              className="rounded-lg border border-[#245B45] px-4 py-2 text-sm font-semibold text-[#245B45] hover:bg-[#F0F5F2]"
-            >
-              List an Animal
-            </Link>
-          </div>
-        </div>
-      </header>
+    <GlassPageContainer className="space-y-7">
+      <GlassHero
+        eyebrow={
+          <GlassBadge tone="dark" icon={<ShieldCheckIcon size={13} />}>
+            Responsible &amp; Lawful Rehoming
+          </GlassBadge>
+        }
+        title="Find Your Forever Companion"
+        description="Every animal deserves a loving, safe home. Strict anti-wildlife trade safeguards and transparent adoption screening."
+        actions={
+          <GlassLinkButton href="/animals" variant="glass" size="md">
+            <PlusIcon size={16} />
+            <span>List an Animal</span>
+          </GlassLinkButton>
+        }
+      />
 
-      {/* Hero Banner */}
-      <div className="bg-[#245B45] text-white px-6 py-12">
-        <div className="mx-auto max-w-6xl">
-          <span className="inline-block rounded-full bg-[#34785D] px-3 py-1 text-xs font-semibold uppercase tracking-wider text-emerald-100">
-            Responsible & Lawful Rehoming
+      {/* Species Filter Bar */}
+      <GlassCard
+        variant="subtle"
+        padding="sm"
+        className="flex flex-wrap items-center justify-between gap-3"
+      >
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="navigation"
+          aria-label="Filter adoption listings by species"
+        >
+          <span className="mr-1 text-xs font-bold uppercase tracking-wider text-[#4E5D55]">
+            Species:
           </span>
-          <h1 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl">
-            Find Your Forever Companion
-          </h1>
-          <p className="mt-2 max-w-2xl text-emerald-100">
-            Every animal deserves a loving, safe home. Strict anti-wildlife trade safeguards
-            and transparent adoption screening.
-          </p>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-6 py-8">
-        {/* Filters */}
-        <div className="mb-8 flex flex-wrap items-center gap-2 border-b border-[#E8E6E0] pb-4">
-          <span className="text-sm font-medium text-gray-500 mr-2">Species:</span>
           {speciesFilters.map((sf) => {
-            const active = (!species && sf.value === 'all') || species === sf.value;
+            const active =
+              (!normalizedFilter && sf.value === 'all') || normalizedFilter === sf.value;
             return (
               <Link
                 key={sf.value}
                 href={sf.value === 'all' ? '/adoption' : `/adoption?species=${sf.value}`}
-                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
-                  active
-                    ? 'bg-[#245B45] text-white'
-                    : 'bg-white text-[#252A27] border border-[#E8E6E0] hover:bg-gray-50'
-                }`}
+                aria-current={active ? 'page' : undefined}
+                className={active ? 'liquid-pill liquid-pill-active' : 'liquid-pill'}
               >
                 {sf.label}
               </Link>
@@ -115,83 +153,123 @@ export default async function AdoptionPage({ searchParams }: AdoptionPageProps) 
           })}
         </div>
 
-        {/* Listings Grid */}
-        {filteredListings.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#D5D2CA] bg-white p-12 text-center">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#F0F5F2] text-2xl text-[#245B45]">
-              🐾
-            </div>
-            <h2 className="text-xl font-bold text-[#252A27]">No animals currently listed</h2>
-            <p className="mt-2 text-sm text-gray-600 max-w-md mx-auto">
-              Check back soon or adjust your species filter to view available companions looking for homes.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredListings.map((listing) => {
-              const primaryMedia = listing.animal?.media?.find((m: { is_primary: boolean }) => m.is_primary)
-                || listing.animal?.media?.[0];
+        <GlassBadge tone="forest" icon={<HeartIcon size={12} />}>
+          {filteredListings.length} {filteredListings.length === 1 ? 'listing' : 'listings'}
+        </GlassBadge>
+      </GlassCard>
 
-              return (
-                <div
-                  key={listing.id}
-                  className="flex flex-col overflow-hidden rounded-xl border border-[#E8E6E0] bg-white shadow-sm transition hover:shadow-md"
-                >
-                  <div className="relative h-48 w-full bg-[#E8E6E0] overflow-hidden">
-                    {primaryMedia?.media_url ? (
-                      <img
-                        src={primaryMedia.media_url}
-                        alt={listing.animal?.name || 'Animal photo'}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-4xl text-gray-400">
-                        🐾
-                      </div>
-                    )}
-                    <span className="absolute top-3 right-3 rounded-full bg-white/90 px-2.5 py-0.5 text-xs font-semibold text-[#245B45] backdrop-blur-sm">
-                      {listing.animal?.species?.common_name || 'Companion'}
-                    </span>
-                  </div>
+      {/* Listings Grid */}
+      {listingsError ? (
+        <GlassAlert
+          tone="danger"
+          icon={<AlertTriangleIcon size={18} className="text-red-700" />}
+          title="Could not load adoption listings"
+        >
+          We encountered a temporary issue fetching active adoption listings. Please refresh the
+          page and try again.
+        </GlassAlert>
+      ) : filteredListings.length === 0 ? (
+        <GlassEmptyState
+          icon={<PawIcon size={30} />}
+          title="No animals currently listed"
+          description="Check back soon or adjust your species filter to view available companions looking for homes."
+          action={
+            normalizedFilter && normalizedFilter !== 'all' ? (
+              <GlassLinkButton href="/adoption" variant="glass" size="md">
+                <span>View All Animals</span>
+              </GlassLinkButton>
+            ) : (
+              <GlassLinkButton href="/animals" variant="primary" size="md">
+                <PlusIcon size={16} />
+                <span>List an Animal</span>
+              </GlassLinkButton>
+            )
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredListings.map((listing) => {
+            const primaryMedia =
+              listing.animal?.media?.find((m) => m.is_primary) ||
+              listing.animal?.media?.[0];
+            const animalName = listing.animal?.name || 'Companion';
 
-                  <div className="flex flex-1 flex-col p-5">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-lg font-bold text-[#252A27]">
-                        {listing.animal?.name}
+            return (
+              <GlassCard
+                key={listing.id}
+                interactive
+                padding="none"
+                className="group flex flex-col overflow-hidden"
+              >
+                <div className="relative h-52 w-full overflow-hidden bg-gradient-to-br from-[#E5F0EA] to-[#E8E6E0]">
+                  {primaryMedia?.media_url ? (
+                    <img
+                      src={primaryMedia.media_url}
+                      alt={animalName}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-[#66856C]/55">
+                      <PawIcon size={42} />
+                    </div>
+                  )}
+                  <span className="liquid-glass-strong absolute top-3 right-3 rounded-full px-3 py-1 text-xs font-bold text-[#1B4736]">
+                    {listing.animal?.species?.common_name || 'Companion'}
+                  </span>
+                </div>
+
+                <div className="flex flex-1 flex-col p-5">
+                  <div className="mb-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <h2 className="truncate text-lg font-extrabold tracking-tight text-[#17211D]">
+                        {animalName}
                       </h2>
-                      <span className="text-xs text-gray-500 capitalize">
+                      <GlassBadge tone="neutral" className="shrink-0 capitalize">
                         {listing.animal?.sex || 'Unknown sex'}
-                      </span>
+                      </GlassBadge>
                     </div>
 
-                    <p className="mt-1 text-xs text-gray-500">
-                      {listing.animal?.breed?.name || 'Mixed Breed'} • {listing.lister?.area_label || listing.lister?.city || 'Bangladesh'}
+                    <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#4E5D55]">
+                      <span className="font-medium">
+                        {listing.animal?.breed?.name || 'Mixed Breed'}
+                      </span>
+                      <span aria-hidden="true">•</span>
+                      <span className="inline-flex items-center gap-1">
+                        <MapPinIcon size={13} className="shrink-0 text-[#66856C]" />
+                        <span>
+                          {listing.lister?.area_label || listing.lister?.city || 'Bangladesh'}
+                        </span>
+                      </span>
                     </p>
 
                     {listing.description && (
-                      <p className="mt-3 line-clamp-2 text-sm text-gray-600">
+                      <p className="mt-3 line-clamp-2 break-words text-sm leading-relaxed text-[#4E5D55]">
                         {listing.description}
                       </p>
                     )}
+                  </div>
 
-                    <div className="mt-auto pt-4 flex items-center justify-between">
-                      <span className="text-xs font-medium text-emerald-700 bg-emerald-50 px-2 py-1 rounded">
-                        Free Adoption
-                      </span>
-                      <Link
-                        href={`/adoption/${listing.id}`}
-                        className="rounded-lg bg-[#245B45] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#1B4736]"
-                      >
-                        View & Apply
-                      </Link>
-                    </div>
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-[#245B45]/10 pt-4">
+                    <GlassBadge tone="emerald" className="max-w-full break-words">
+                      {listing.fee_description || 'Free Adoption'}
+                    </GlassBadge>
+                    <GlassLinkButton
+                      href={`/adoption/${listing.id}`}
+                      variant="primary"
+                      size="sm"
+                    >
+                      <span>View &amp; Apply</span>
+                      <ArrowRightIcon size={14} />
+                    </GlassLinkButton>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </main>
-    </div>
+              </GlassCard>
+            );
+          })}
+        </div>
+      )}
+    </GlassPageContainer>
   );
 }

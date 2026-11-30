@@ -1,13 +1,25 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { type NextRequest } from 'next/server';
 import { z } from 'zod';
-import { createSuccessResponse, createErrorResponse } from '@kinnipaw/contracts';
 import { sanitizeInput } from '@kinnipaw/utils';
 import { createClient } from '@/lib/supabase/server';
+import {
+  CACHE_PRIVATE_NO_STORE,
+  apiCreated,
+  apiError,
+  apiOk,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseJsonBody,
+  parseLimitParam,
+  parseUuidParam,
+} from '@/lib/api/http';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
 
 const createHealthRecordSchema = z.object({
   record_type: z.enum(['checkup', 'surgery', 'diagnosis', 'test', 'other']),
   title: z.string().min(1).max(100),
-  occurred_at: z.string(),
+  occurred_at: z.string().min(1).max(40),
   notes: z.string().max(2000).nullable().optional(),
   provider_name: z.string().max(100).nullable().optional(),
 });
@@ -17,105 +29,147 @@ interface RouteParams {
 }
 
 export async function GET(request: NextRequest, { params }: RouteParams) {
-  const { id } = await params;
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
+    const { id } = await params;
+    const idCheck = parseUuidParam(id, 'animal ID', requestId);
+    if (!idCheck.ok) return idCheck.response;
+
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required', requestId),
-        { status: 401 }
-      );
+      return apiError('UNAUTHENTICATED', 'Authentication required.', requestId, 401);
     }
+
+    const rl = enforceRateLimit(request, 'animals:health:list', RATE_LIMIT_PRESETS.read, requestId, user.id);
+    if (rl.response) return rl.response;
 
     // Health records are strictly owner-only (AGENTS.md §6 & §16)
-    const { data: animal } = await supabase
+    const { data: animal, error: animalError } = await supabase
       .from('animals')
       .select('owner_id')
-      .eq('id', id)
-      .single();
+      .eq('id', idCheck.value)
+      .maybeSingle();
+
+    if (animalError) {
+      logServerError('animals:health:GET:owner', requestId, animalError);
+      return apiError('DATABASE_ERROR', 'Failed to verify animal access.', requestId, 500, null, rl.headers);
+    }
 
     if (!animal || animal.owner_id !== user.id) {
-      return NextResponse.json(
-        createErrorResponse('FORBIDDEN', 'Access to animal health records is restricted to the owner', requestId),
-        { status: 403 }
+      return apiError(
+        'FORBIDDEN',
+        'Access to animal health records is restricted to the owner.',
+        requestId,
+        403,
+        null,
+        rl.headers
       );
     }
 
+    const { searchParams } = new URL(request.url);
+    const limit = parseLimitParam(searchParams.get('limit'), 50, 100);
+
     const [healthRes, vaxRes, medsRes] = await Promise.all([
-      supabase.from('animal_health_records').select('*').eq('animal_id', id).order('occurred_at', { ascending: false }),
-      supabase.from('vaccinations').select('*').eq('animal_id', id).order('administered_date', { ascending: false }),
-      supabase.from('medications').select('*').eq('animal_id', id).order('created_at', { ascending: false }),
+      supabase
+        .from('animal_health_records')
+        .select('*')
+        .eq('animal_id', idCheck.value)
+        .order('occurred_at', { ascending: false })
+        .limit(limit),
+      supabase
+        .from('vaccinations')
+        .select('*')
+        .eq('animal_id', idCheck.value)
+        .order('administered_date', { ascending: false })
+        .limit(limit),
+      supabase
+        .from('medications')
+        .select('*')
+        .eq('animal_id', idCheck.value)
+        .order('created_at', { ascending: false })
+        .limit(limit),
     ]);
 
-    return NextResponse.json(
-      createSuccessResponse(
-        {
-          records: healthRes.data || [],
-          vaccinations: vaxRes.data || [],
-          medications: medsRes.data || [],
-        },
-        requestId
-      )
+    if (healthRes.error || vaxRes.error || medsRes.error) {
+      logServerError('animals:health:GET', requestId, healthRes.error ?? vaxRes.error ?? medsRes.error);
+      return apiError('DATABASE_ERROR', 'Failed to load animal health records.', requestId, 500, null, rl.headers);
+    }
+
+    return apiOk(
+      {
+        records: healthRes.data ?? [],
+        vaccinations: vaxRes.data ?? [],
+        medications: medsRes.data ?? [],
+      },
+      requestId,
+      {
+        cacheControl: CACHE_PRIVATE_NO_STORE,
+        headers: rl.headers,
+      }
     );
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('animals:health:GET', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }
 
 export async function POST(request: NextRequest, { params }: RouteParams) {
-  const { id } = await params;
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
+    const { id } = await params;
+    const idCheck = parseUuidParam(id, 'animal ID', requestId);
+    if (!idCheck.ok) return idCheck.response;
+
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required', requestId),
-        { status: 401 }
-      );
+      return apiError('UNAUTHENTICATED', 'Authentication required.', requestId, 401);
     }
 
-    const { data: animal } = await supabase
+    const rl = enforceRateLimit(request, 'animals:health:create', RATE_LIMIT_PRESETS.mutation, requestId, user.id);
+    if (rl.response) return rl.response;
+
+    const body = await parseJsonBody(request, createHealthRecordSchema, requestId);
+    if (!body.ok) return body.response;
+
+    if (Number.isNaN(Date.parse(body.data.occurred_at))) {
+      return apiError('VALIDATION_ERROR', 'Invalid occurred_at date format.', requestId, 422, null, rl.headers);
+    }
+
+    const { data: animal, error: animalError } = await supabase
       .from('animals')
       .select('owner_id')
-      .eq('id', id)
-      .single();
+      .eq('id', idCheck.value)
+      .maybeSingle();
 
-    if (!animal || animal.owner_id !== user.id) {
-      return NextResponse.json(
-        createErrorResponse('FORBIDDEN', 'Only the owner can add health records', requestId),
-        { status: 403 }
-      );
+    if (animalError) {
+      logServerError('animals:health:POST:owner', requestId, animalError);
+      return apiError('DATABASE_ERROR', 'Failed to verify animal access.', requestId, 500, null, rl.headers);
     }
 
-    const json = await request.json();
-    const parsed = createHealthRecordSchema.safeParse(json);
-
-    if (!parsed.success) {
-      return NextResponse.json(
-        createErrorResponse('VALIDATION_ERROR', 'Invalid health record data', requestId, parsed.error.format()),
-        { status: 422 }
-      );
+    if (!animal || animal.owner_id !== user.id) {
+      return apiError('FORBIDDEN', 'Only the owner can add health records.', requestId, 403, null, rl.headers);
     }
 
     const recordPayload = {
-      animal_id: id,
+      animal_id: idCheck.value,
       recorded_by: user.id,
-      record_type: parsed.data.record_type,
-      title: sanitizeInput(parsed.data.title),
-      occurred_at: parsed.data.occurred_at,
-      notes: parsed.data.notes ? sanitizeInput(parsed.data.notes) : null,
-      provider_name: parsed.data.provider_name ? sanitizeInput(parsed.data.provider_name) : null,
+      record_type: body.data.record_type,
+      title: sanitizeInput(body.data.title),
+      occurred_at: body.data.occurred_at,
+      notes: body.data.notes ? sanitizeInput(body.data.notes) : null,
+      provider_name: body.data.provider_name ? sanitizeInput(body.data.provider_name) : null,
       visibility: 'private' as const,
     };
 
@@ -126,18 +180,13 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       .single();
 
     if (error) {
-      return NextResponse.json(
-        createErrorResponse('DATABASE_ERROR', error.message, requestId),
-        { status: 400 }
-      );
+      logServerError('animals:health:POST', requestId, error);
+      return apiError('DATABASE_ERROR', 'Failed to create health record.', requestId, 400, null, rl.headers);
     }
 
-    return NextResponse.json(createSuccessResponse(created, requestId), { status: 201 });
+    return apiCreated(created, requestId, rl.headers);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('animals:health:POST', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }

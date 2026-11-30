@@ -1,16 +1,36 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
+import {
+  GlassAlert,
+  GlassBadge,
+  GlassButton,
+  GlassCard,
+  GlassHero,
+  GlassLinkButton,
+  GlassPageContainer,
+} from '@/components/ui/liquid';
+import {
+  AlertTriangleIcon,
+  ArrowLeftIcon,
+  CheckCircleIcon,
+  HeartIcon,
+  LockIcon,
+  LogInIcon,
+  SendIcon,
+} from '@/components/ui/icons';
 
 export default function ApplyAdoptionPage() {
   const params = useParams();
-  const listingId = params.id as string;
+  const rawId = params?.id;
+  const listingId = Array.isArray(rawId) ? (rawId[0] ?? '') : (rawId ?? '');
   const router = useRouter();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [requiresAuth, setRequiresAuth] = useState(false);
   const [success, setSuccess] = useState(false);
 
   const [housingType, setHousingType] = useState('apartment');
@@ -20,8 +40,23 @@ export default function ApplyAdoptionPage() {
   const [phone, setPhone] = useState('');
   const [agreeTerms, setAgreeTerms] = useState(false);
 
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!listingId) {
+      setError('Invalid adoption listing link. Please return to the adoption catalog.');
+      return;
+    }
+
     if (!agreeTerms) {
       setError('Please agree to the responsible care commitments.');
       return;
@@ -29,6 +64,7 @@ export default function ApplyAdoptionPage() {
 
     setLoading(true);
     setError(null);
+    setRequiresAuth(false);
 
     try {
       const payload = {
@@ -48,14 +84,29 @@ export default function ApplyAdoptionPage() {
         body: JSON.stringify(payload),
       });
 
-      const json = await res.json();
+      let json: { error?: { message?: string }; data?: unknown } | null = null;
+      try {
+        json = (await res.json()) as { error?: { message?: string }; data?: unknown };
+      } catch {
+        json = null;
+      }
 
       if (!res.ok) {
-        throw new Error(json.error?.message || 'Failed to submit application');
+        if (res.status === 401) {
+          setRequiresAuth(true);
+          setError('Please sign in to submit an adoption application.');
+          return;
+        }
+        throw new Error(
+          json?.error?.message || `Failed to submit application (HTTP ${res.status})`
+        );
       }
 
       setSuccess(true);
-      setTimeout(() => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+      redirectTimerRef.current = setTimeout(() => {
         router.push(`/adoption/${listingId}`);
       }, 2500);
     } catch (err: unknown) {
@@ -66,42 +117,91 @@ export default function ApplyAdoptionPage() {
     }
   };
 
-  return (
-    <div className="min-h-screen bg-[#FAF9F6] py-12 px-6">
-      <div className="mx-auto max-w-xl">
-        <div className="mb-6">
-          <Link href={`/adoption/${listingId}`} className="text-xs font-semibold text-[#245B45] hover:underline">
-            ← Cancel and return to listing
-          </Link>
-          <h1 className="mt-2 text-2xl font-black text-[#252A27]">Adoption Application</h1>
-          <p className="text-xs text-gray-500">
-            Please answer honestly to help ensure a safe, lifelong match for this animal.
-          </p>
-        </div>
+  const backHref = listingId ? `/adoption/${listingId}` : '/adoption';
 
-        {success ? (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center">
-            <span className="text-4xl">🎉</span>
-            <h2 className="mt-2 text-lg font-bold text-emerald-900">Application Submitted!</h2>
-            <p className="mt-1 text-sm text-emerald-700">
-              Your application has been received by the guardian. You will be redirected shortly.
-            </p>
+  return (
+    <GlassPageContainer size="medium" className="space-y-6">
+      <div>
+        <Link href={backHref} className="liquid-pill">
+          <ArrowLeftIcon size={15} />
+          <span>Cancel and return to listing</span>
+        </Link>
+      </div>
+
+      <GlassHero
+        eyebrow={
+          <GlassBadge tone="dark" icon={<HeartIcon size={13} />}>
+            Responsible Adoption Screening
+          </GlassBadge>
+        }
+        title="Adoption Application"
+        description="Please answer honestly to help ensure a safe, lifelong match for this animal."
+      />
+
+      {success ? (
+        <GlassCard variant="strong" padding="lg" className="space-y-4 text-center">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] border border-white/85 bg-gradient-to-br from-[#E5F0EA] to-white text-[#245B45] shadow-inner">
+            <CheckCircleIcon size={32} />
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-6 rounded-2xl border border-[#E8E6E0] bg-white p-8 shadow-sm">
-            {error && (
-              <div className="rounded-lg bg-red-50 p-4 text-xs font-medium text-red-700">
-                {error}
-              </div>
+          <h2 className="text-xl font-extrabold text-[#17211D]">Application Submitted!</h2>
+          <p className="mx-auto max-w-md text-sm leading-relaxed text-[#4E5D55]">
+            Your application has been received by the guardian. You will be redirected shortly.
+          </p>
+          <div className="pt-2">
+            <GlassLinkButton href={backHref} variant="glass" size="md">
+              <ArrowLeftIcon size={15} />
+              <span>Return to Listing</span>
+            </GlassLinkButton>
+          </div>
+        </GlassCard>
+      ) : (
+        <GlassCard variant="strong" padding="lg">
+          <form onSubmit={handleSubmit} className="space-y-5">
+            {requiresAuth ? (
+              <GlassAlert
+                tone="warning"
+                icon={<LockIcon size={18} className="text-[#8C4328]" />}
+                title="Sign in required to apply"
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <span>
+                    Please sign in with your KINNIPAW account so the guardian can privately review
+                    and respond to your adoption application.
+                  </span>
+                  <GlassLinkButton
+                    href="/sign-in"
+                    variant="primary"
+                    size="sm"
+                    className="shrink-0 self-start sm:self-auto"
+                  >
+                    <LogInIcon size={14} />
+                    <span>Sign In</span>
+                  </GlassLinkButton>
+                </div>
+              </GlassAlert>
+            ) : (
+              error && (
+                <GlassAlert
+                  tone="danger"
+                  icon={<AlertTriangleIcon size={18} className="text-red-600" />}
+                >
+                  {error}
+                </GlassAlert>
+              )
             )}
 
             <div>
-              <label htmlFor="housingType" className="block text-xs font-bold text-[#252A27]">Housing Type</label>
+              <label
+                htmlFor="housingType"
+                className="block text-xs font-bold uppercase tracking-wide text-[#17211D]"
+              >
+                Housing Type
+              </label>
               <select
                 id="housingType"
                 value={housingType}
                 onChange={(e) => setHousingType(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-[#D5D2CA] p-2.5 text-sm outline-none focus:border-[#245B45]"
+                className="liquid-input mt-1.5"
               >
                 <option value="apartment">Apartment / Flat</option>
                 <option value="house_with_yard">Independent House with Yard</option>
@@ -111,35 +211,50 @@ export default function ApplyAdoptionPage() {
             </div>
 
             <div>
-              <label htmlFor="hasSecureOutdoorSpace" className="block text-xs font-bold text-[#252A27]">
+              <label
+                htmlFor="hasSecureOutdoorSpace"
+                className="block text-xs font-bold uppercase tracking-wide text-[#17211D]"
+              >
                 Do you have secure balconies or fences to prevent accidents/escapes?
               </label>
               <select
                 id="hasSecureOutdoorSpace"
                 value={hasSecureOutdoorSpace}
                 onChange={(e) => setHasSecureOutdoorSpace(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-[#D5D2CA] p-2.5 text-sm outline-none focus:border-[#245B45]"
+                className="liquid-input mt-1.5"
               >
                 <option value="yes">Yes, fully secured</option>
-                <option value="partially">Partially secured / Will secure before adoption</option>
+                <option value="partially">
+                  Partially secured / Will secure before adoption
+                </option>
                 <option value="no">No</option>
               </select>
             </div>
 
             <div>
-              <label htmlFor="currentPets" className="block text-xs font-bold text-[#252A27]">Other pets currently in your home</label>
+              <label
+                htmlFor="currentPets"
+                className="block text-xs font-bold uppercase tracking-wide text-[#17211D]"
+              >
+                Other pets currently in your home
+              </label>
               <input
                 id="currentPets"
                 type="text"
                 placeholder="e.g. 1 vaccinated cat, 0 dogs"
                 value={currentPets}
                 onChange={(e) => setCurrentPets(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-[#D5D2CA] p-2.5 text-sm outline-none focus:border-[#245B45]"
+                className="liquid-input mt-1.5"
               />
             </div>
 
             <div>
-              <label htmlFor="experience" className="block text-xs font-bold text-[#252A27]">Your experience caring for animals</label>
+              <label
+                htmlFor="experience"
+                className="block text-xs font-bold uppercase tracking-wide text-[#17211D]"
+              >
+                Your experience caring for animals
+              </label>
               <textarea
                 id="experience"
                 rows={3}
@@ -147,12 +262,17 @@ export default function ApplyAdoptionPage() {
                 value={experience}
                 onChange={(e) => setExperience(e.target.value)}
                 required
-                className="mt-1.5 w-full rounded-lg border border-[#D5D2CA] p-2.5 text-sm outline-none focus:border-[#245B45]"
+                className="liquid-input mt-1.5 min-h-[100px] resize-y"
               />
             </div>
 
             <div>
-              <label htmlFor="phone" className="block text-xs font-bold text-[#252A27]">Contact Phone Number</label>
+              <label
+                htmlFor="phone"
+                className="block text-xs font-bold uppercase tracking-wide text-[#17211D]"
+              >
+                Contact Phone Number
+              </label>
               <input
                 id="phone"
                 type="tel"
@@ -160,33 +280,49 @@ export default function ApplyAdoptionPage() {
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 required
-                className="mt-1.5 w-full rounded-lg border border-[#D5D2CA] p-2.5 text-sm outline-none focus:border-[#245B45]"
+                className="liquid-input mt-1.5"
               />
             </div>
 
-            <div className="flex items-start gap-3 pt-2">
+            <GlassAlert
+              tone="info"
+              icon={<LockIcon size={16} className="text-sky-700" />}
+            >
+              Your contact number and screening answers are protected by Row-Level Security and
+              shared only with this animal&apos;s guardian.
+            </GlassAlert>
+
+            <div className="liquid-glass-warm flex items-start gap-3 rounded-2xl p-4">
               <input
                 type="checkbox"
                 id="agree"
                 checked={agreeTerms}
                 onChange={(e) => setAgreeTerms(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-gray-300 text-[#245B45] focus:ring-[#245B45]"
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#245B45]/30 accent-[#245B45]"
               />
-              <label htmlFor="agree" className="text-xs text-gray-600">
-                I commit to providing lifelong care, proper nutrition, and routine veterinary vaccinations. I certify that this adoption is not for commercial breeding, resale, or illegal trade.
+              <label
+                htmlFor="agree"
+                className="cursor-pointer text-xs leading-relaxed text-[#17211D]/90"
+              >
+                I commit to providing lifelong care, proper nutrition, and routine veterinary
+                vaccinations. I certify that this adoption is not for commercial breeding,
+                resale, or illegal trade.
               </label>
             </div>
 
-            <button
+            <GlassButton
               type="submit"
-              disabled={loading}
-              className="w-full rounded-xl bg-[#245B45] py-3 text-sm font-bold text-white shadow transition hover:bg-[#1B4736] disabled:opacity-50"
+              variant="primary"
+              size="lg"
+              disabled={loading || !listingId}
+              className="w-full"
             >
-              {loading ? 'Submitting Application...' : 'Submit Application'}
-            </button>
+              <SendIcon size={16} />
+              <span>{loading ? 'Submitting Application...' : 'Submit Application'}</span>
+            </GlassButton>
           </form>
-        )}
-      </div>
-    </div>
+        </GlassCard>
+      )}
+    </GlassPageContainer>
   );
 }

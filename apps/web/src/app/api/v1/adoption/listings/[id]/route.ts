@@ -1,22 +1,50 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { createSuccessResponse, createErrorResponse, updateAdoptionListingSchema } from '@kinnipaw/contracts';
+import { type NextRequest } from 'next/server';
+import { updateAdoptionListingSchema } from '@kinnipaw/contracts';
 import { sanitizeInput } from '@kinnipaw/utils';
 import { createClient } from '@/lib/supabase/server';
+import {
+  CACHE_PRIVATE_NO_STORE,
+  CACHE_PUBLIC_SHORT,
+  apiError,
+  apiOk,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseJsonBody,
+  parseUuidParam,
+} from '@/lib/api/http';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
     const { id } = await params;
+    const idCheck = parseUuidParam(id, 'adoption listing ID', requestId);
+    if (!idCheck.ok) return idCheck.response;
+
+    const rl = enforceRateLimit(request, 'adoption:listings:get', RATE_LIMIT_PRESETS.read, requestId);
+    if (rl.response) return rl.response;
+
     const supabase = await createClient();
 
     const { data: listing, error } = await supabase
       .from('adoption_listings')
       .select(`
-        *,
+        id,
+        animal_id,
+        listed_by,
+        organization_id,
+        listing_status,
+        description,
+        adoption_requirements,
+        fee_description,
+        listed_at,
+        created_at,
+        updated_at,
         lister:profiles(id, username, display_name, avatar_path, city, area_label),
         animal:animals(
           *,
@@ -25,23 +53,25 @@ export async function GET(
           media:animal_media(id, media_url, is_primary)
         )
       `)
-      .eq('id', id)
-      .single();
+      .eq('id', idCheck.value)
+      .maybeSingle();
 
-    if (error || !listing) {
-      return NextResponse.json(
-        createErrorResponse('NOT_FOUND', 'Adoption listing not found', requestId),
-        { status: 404 }
-      );
+    if (error) {
+      logServerError('adoption:listings:id:GET', requestId, error);
+      return apiError('DATABASE_ERROR', 'Failed to load adoption listing.', requestId, 500, null, rl.headers);
     }
 
-    return NextResponse.json(createSuccessResponse(listing, requestId));
+    if (!listing) {
+      return apiError('NOT_FOUND', 'Adoption listing not found.', requestId, 404, null, rl.headers);
+    }
+
+    return apiOk(listing, requestId, {
+      cacheControl: CACHE_PUBLIC_SHORT,
+      headers: rl.headers,
+    });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('adoption:listings:id:GET', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }
 
@@ -49,57 +79,94 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
     const { id } = await params;
+    const idCheck = parseUuidParam(id, 'adoption listing ID', requestId);
+    if (!idCheck.ok) return idCheck.response;
+
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required', requestId),
-        { status: 401 }
-      );
+      return apiError('UNAUTHENTICATED', 'Authentication required.', requestId, 401);
     }
 
-    const json = await request.json();
-    const parsed = updateAdoptionListingSchema.safeParse(json);
+    const rl = enforceRateLimit(
+      request,
+      'adoption:listings:update',
+      RATE_LIMIT_PRESETS.mutation,
+      requestId,
+      user.id
+    );
+    if (rl.response) return rl.response;
 
-    if (!parsed.success) {
-      return NextResponse.json(
-        createErrorResponse('VALIDATION_ERROR', 'Invalid update data', requestId, parsed.error.format()),
-        { status: 422 }
-      );
+    const body = await parseJsonBody(request, updateAdoptionListingSchema, requestId);
+    if (!body.ok) return body.response;
+
+    const { data: existing, error: fetchError } = await supabase
+      .from('adoption_listings')
+      .select('id, listed_by, listing_status, listed_at')
+      .eq('id', idCheck.value)
+      .maybeSingle();
+
+    if (fetchError) {
+      logServerError('adoption:listings:id:PATCH:fetch', requestId, fetchError);
+      return apiError('DATABASE_ERROR', 'Failed to verify listing ownership.', requestId, 500, null, rl.headers);
     }
 
-    const updates: Record<string, any> = {};
-    if (parsed.data.listing_status !== undefined) updates.listing_status = parsed.data.listing_status;
-    if (parsed.data.description !== undefined) updates.description = sanitizeInput(parsed.data.description);
-    if (parsed.data.adoption_requirements !== undefined) updates.adoption_requirements = sanitizeInput(parsed.data.adoption_requirements);
-    if (parsed.data.fee_description !== undefined) updates.fee_description = sanitizeInput(parsed.data.fee_description);
+    if (!existing) {
+      return apiError('NOT_FOUND', 'Adoption listing not found.', requestId, 404, null, rl.headers);
+    }
+
+    if (existing.listed_by !== user.id) {
+      return apiError('FORBIDDEN', 'Only the listing owner can update this listing.', requestId, 403, null, rl.headers);
+    }
+
+    const updates: Record<string, unknown> = {};
+    if (body.data.listing_status !== undefined) {
+      updates.listing_status = body.data.listing_status;
+      if (body.data.listing_status === 'active' && !existing.listed_at) {
+        updates.listed_at = new Date().toISOString();
+      }
+    }
+    if (body.data.description !== undefined) {
+      updates.description = sanitizeInput(body.data.description);
+    }
+    if (body.data.adoption_requirements !== undefined) {
+      updates.adoption_requirements = sanitizeInput(body.data.adoption_requirements);
+    }
+    if (body.data.fee_description !== undefined) {
+      updates.fee_description = sanitizeInput(body.data.fee_description);
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return apiError('VALIDATION_ERROR', 'No valid fields provided to update.', requestId, 422, null, rl.headers);
+    }
 
     const { data: listing, error } = await supabase
       .from('adoption_listings')
       .update(updates)
-      .eq('id', id)
+      .eq('id', idCheck.value)
       .eq('listed_by', user.id)
       .select()
       .single();
 
     if (error) {
-      return NextResponse.json(
-        createErrorResponse('DATABASE_ERROR', error.message, requestId),
-        { status: 400 }
-      );
+      logServerError('adoption:listings:id:PATCH', requestId, error);
+      return apiError('DATABASE_ERROR', 'Failed to update adoption listing.', requestId, 400, null, rl.headers);
     }
 
-    return NextResponse.json(createSuccessResponse(listing, requestId));
+    return apiOk(listing, requestId, {
+      cacheControl: CACHE_PRIVATE_NO_STORE,
+      headers: rl.headers,
+    });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('adoption:listings:id:PATCH', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }

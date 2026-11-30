@@ -1,56 +1,114 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { createSuccessResponse, createErrorResponse, createRescueAssignmentSchema } from '@kinnipaw/contracts';
+import { type NextRequest } from 'next/server';
+import { createRescueAssignmentSchema } from '@kinnipaw/contracts';
 import { sanitizeInput } from '@kinnipaw/utils';
 import { createClient } from '@/lib/supabase/server';
+import {
+  apiCreated,
+  apiError,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseJsonBody,
+  parseUuidParam,
+} from '@/lib/api/http';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
+
+const createRescueAssignmentBodySchema = createRescueAssignmentSchema.omit({
+  rescue_case_id: true,
+});
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
     const { id } = await params;
+    const idCheck = parseUuidParam(id, 'rescue case ID', requestId);
+    if (!idCheck.ok) return idCheck.response;
+
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required to volunteer', requestId),
-        { status: 401 }
+      return apiError('UNAUTHENTICATED', 'Authentication required to volunteer.', requestId, 401);
+    }
+
+    const rl = enforceRateLimit(request, 'rescue:assign', RATE_LIMIT_PRESETS.mutation, requestId, user.id);
+    if (rl.response) return rl.response;
+
+    const body = await parseJsonBody(request, createRescueAssignmentBodySchema, requestId);
+    if (!body.ok) return body.response;
+
+    const [caseRes, existingAssignRes] = await Promise.all([
+      supabase
+        .from('rescue_cases')
+        .select('id, case_status, is_wildlife')
+        .eq('id', idCheck.value)
+        .maybeSingle(),
+      supabase
+        .from('rescue_assignments')
+        .select('id')
+        .eq('rescue_case_id', idCheck.value)
+        .eq('assigned_to', user.id)
+        .eq('assignment_status', 'active')
+        .maybeSingle(),
+    ]);
+
+    if (caseRes.error || existingAssignRes.error) {
+      logServerError('rescue:assign:POST:precheck', requestId, caseRes.error ?? existingAssignRes.error);
+      return apiError('DATABASE_ERROR', 'Failed to verify rescue case status.', requestId, 500, null, rl.headers);
+    }
+
+    const rescueCase = caseRes.data;
+    if (!rescueCase) {
+      return apiError('NOT_FOUND', 'Rescue case not found.', requestId, 404, null, rl.headers);
+    }
+
+    // AGENTS.md §14: Wildlife Act 2026 requires routing injured wildlife to Forest Department authorities
+    if (rescueCase.is_wildlife === true) {
+      return apiError(
+        'FORBIDDEN',
+        'Wildlife rescue cases cannot be claimed by community volunteers under the Wildlife (Conservation and Security) Act, 2026. Contact Bangladesh Forest Department authorities (Hotline: 01999000095 or 333-4).',
+        requestId,
+        403,
+        null,
+        rl.headers
       );
     }
 
-    const json = await request.json();
-    const parsed = createRescueAssignmentSchema.safeParse({ ...json, rescue_case_id: id });
-
-    if (!parsed.success) {
-      return NextResponse.json(
-        createErrorResponse('VALIDATION_ERROR', 'Invalid assignment data', requestId, parsed.error.format()),
-        { status: 422 }
+    if (rescueCase.case_status === 'resolved' || rescueCase.case_status === 'closed') {
+      return apiError(
+        'CONFLICT',
+        `Cannot claim assignment on a rescue case that is already ${rescueCase.case_status}.`,
+        requestId,
+        409,
+        null,
+        rl.headers
       );
     }
 
-    const { data: rescueCase, error: caseError } = await supabase
-      .from('rescue_cases')
-      .select('id, case_status')
-      .eq('id', id)
-      .single();
-
-    if (caseError || !rescueCase) {
-      return NextResponse.json(
-        createErrorResponse('NOT_FOUND', 'Rescue case not found', requestId),
-        { status: 404 }
+    if (existingAssignRes.data) {
+      return apiError(
+        'CONFLICT',
+        'You already have an active assignment for this rescue case.',
+        requestId,
+        409,
+        null,
+        rl.headers
       );
     }
 
-    // Create assignment
     const assignmentPayload = {
-      rescue_case_id: id,
+      rescue_case_id: idCheck.value,
       assigned_to: user.id,
       assigned_by: user.id,
       assignment_status: 'active' as const,
-      notes: parsed.data.notes ? sanitizeInput(parsed.data.notes) : 'Volunteered to assist with rescue',
+      notes: body.data.notes ? sanitizeInput(body.data.notes) : 'Volunteered to assist with rescue',
     };
 
     const { data: assignment, error: assignError } = await supabase
@@ -60,33 +118,37 @@ export async function POST(
       .single();
 
     if (assignError) {
-      return NextResponse.json(
-        createErrorResponse('DATABASE_ERROR', assignError.message, requestId),
-        { status: 400 }
-      );
+      logServerError('rescue:assign:POST', requestId, assignError);
+      return apiError('DATABASE_ERROR', 'Failed to create rescue assignment.', requestId, 400, null, rl.headers);
     }
 
-    // Update case status to assigned
-    await supabase
-      .from('rescue_cases')
-      .update({ case_status: 'assigned' })
-      .eq('id', id);
+    // Transition open cases to assigned (DB trigger trg_rescue_status_events records the status transition)
+    if (rescueCase.case_status === 'open') {
+      const { error: statusError } = await supabase
+        .from('rescue_cases')
+        .update({ case_status: 'assigned' })
+        .eq('id', idCheck.value);
 
-    // Record status event
-    await supabase.from('rescue_status_events').insert({
-      rescue_case_id: id,
-      from_status: rescueCase.case_status,
-      to_status: 'assigned',
-      changed_by: user.id,
-      notes: 'Volunteer claimed case assignment.',
-    });
+      if (statusError) {
+        logServerError('rescue:assign:POST:status', requestId, statusError);
+      }
+    } else {
+      const { error: eventError } = await supabase.from('rescue_status_events').insert({
+        rescue_case_id: idCheck.value,
+        from_status: rescueCase.case_status,
+        to_status: rescueCase.case_status,
+        changed_by: user.id,
+        notes: 'Additional volunteer joined rescue assignment.',
+      });
 
-    return NextResponse.json(createSuccessResponse(assignment, requestId), { status: 201 });
+      if (eventError) {
+        logServerError('rescue:assign:POST:event', requestId, eventError);
+      }
+    }
+
+    return apiCreated(assignment, requestId, rl.headers);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('rescue:assign:POST', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }

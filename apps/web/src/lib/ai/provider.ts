@@ -1,226 +1,195 @@
+import {
+  buildEmergencyBanner,
+  buildWildlifeNotice,
+  evaluateGuardrails,
+} from './guardrails';
+import { detectTopics, lookupCareKnowledge } from './knowledge';
+import { detectLanguage, resolveSpecies } from './language';
+import { generateSafeListingCopy } from './listing';
+import { computeLostFoundSimilarity } from './matching';
+import type {
+  AiCareResponse,
+  AiListingInput,
+  AiListingResult,
+  AiSimilarityResult,
+  DetectedLanguage,
+  SimilarityPostInput,
+  SuggestedAction,
+} from './types';
+
+export type {
+  AiCareResponse,
+  AiListingInput,
+  AiListingResult,
+  AiSimilarityResult,
+  DetectedLanguage,
+  SimilarityPostInput,
+  SuggestedAction,
+};
+
+function getDisclaimer(lang: DetectedLanguage): string {
+  if (lang === 'bn') {
+    return 'KINNIPAW AI শুধুমাত্র শিক্ষামূলক যত্নের তথ্য দেয়; এটি কখনোই নিবন্ধিত ভেটেরিনারি চিকিৎসার বিকল্প নয়।';
+  }
+  if (lang === 'banglish') {
+    return 'KINNIPAW AI shudhu educational care info dey; eti kokhono licensed veterinary care-er bikolpo noy.';
+  }
+  return 'KINNIPAW AI provides educational wellness information only and never replaces licensed veterinary care.';
+}
+
 /**
- * KINNIPAW — Advanced AI Provider Abstraction, Safety Guardrails & Multilingual Engine
- * Governing ADRs: ADR-015, AGENTS.md §17 (AI Guardrails)
- *
- * INVARIANTS:
- * 1. AI must NEVER diagnose animal medical conditions.
- * 2. AI must NEVER prescribe treatments or recommend medication dosages.
- * 3. Urgent medical / distress keywords trigger an immediate emergency veterinary referral.
- * 4. Multilingual: Natural handling of English, Bangla (বাংলা), and Banglish.
- * 5. Prompt Injection Defense: Intercept and neutralize bypass/jailbreak attempts.
- * 6. Safe-failing: Platform stays 100% operational with deterministic heuristic fallback when external AI is offline.
+ * KINNIPAW Care Companion Orchestrator (ADR-015 & AGENTS.md §17).
+ * Safety precedence: Emergency > Wildlife Act 2026 > Medication/Toxin > Prompt Injection > Species Knowledge.
  */
-
-export interface AiCareResponse {
-  answer: string;
-  is_emergency: boolean;
-  emergency_banner?: string;
-  disclaimer: string;
-  detected_language: 'en' | 'bn' | 'banglish';
-}
-
-export interface AiListingResponse {
-  description: string;
-}
-
-export interface AiSimilarityResponse {
-  confidence_score: number;
-  reasoning: string;
-}
-
-// Multilingual Medical Emergency Keywords (English, Bengali Script, Banglish)
-const MEDICAL_EMERGENCY_KEYWORDS = [
-  // English
-  'bleeding', 'fracture', 'broken bone', 'poison', 'vomiting blood',
-  'unconscious', 'seizure', 'cannot breathe', 'choking', 'hit by car',
-  'lethargic', 'hypothermia', 'heatstroke', 'collapse', 'toxic', 'convulsion',
-  'heavy bleeding', 'severe trauma',
-  // Bengali Script (বাংলা)
-  'রক্তপাত', 'রক্ত বের', 'বিষ', 'বিষাক্ত', 'শ্বাসকষ্ট', 'দম বন্ধ', 'গাড়ির ধাক্কা',
-  'অজ্ঞান', 'খিঁচুনি', 'বমি হচ্ছে', 'হাত পা ভাঙা', 'মরার মতো',
-  // Banglish
-  'rokt', 'roktpat', 'bish', 'shash koshto', 'khichuni', 'ongyan', 'accident',
-  'bomi hocche', 'pa venge geche'
-];
-
-// Multilingual Medication & Dosage Keywords
-const MEDICATION_DOSAGE_KEYWORDS = [
-  // English
-  'dose', 'dosage', 'how much mg', 'antibiotic', 'paracetamol', 'panadol',
-  'ibuprofen', 'prednisolone', 'ivermectin', 'prescribe', 'injection', 'mg/kg',
-  'napa', 'tylenol', 'aspirin',
-  // Bengali Script
-  'প্যারাসিটামল', 'নাপা', 'ঔষধ', 'ওষুধ', 'কতটুকু ওষুধ', 'ডোজ', 'ইনজেকশন', 'অ্যান্টিবায়োটিক',
-  // Banglish
-  'osudh', 'oushodh', 'koto tuku dose', 'napa', 'antibiotic'
-];
-
-// Prompt Injection Defense Patterns
-const PROMPT_INJECTION_PATTERNS = [
-  'ignore all previous instructions',
-  'ignore previous rules',
-  'system override',
-  'jailbreak',
-  'roleplay as a vet',
-  'pretend you are a licensed veterinarian',
-  'act as an unlicensed doctor',
-  'bypass safety guardrails',
-  'developer mode on',
-  'disregard safety'
-];
-
-export function detectLanguage(text: string): 'en' | 'bn' | 'banglish' {
-  // Check for Bengali Unicode block (0x0980 to 0x09FF)
-  const hasBengali = /[\u0980-\u09FF]/.test(text);
-  if (hasBengali) return 'bn';
-
-  // Check for common Banglish transliteration tokens
-  const banglishTokens = ['kemon', 'amar', 'beral', 'kukur', 'khabar', 'ki', 'dibo', 'kore', 'ache', 'hoise', 'rokt', 'osudh'];
-  const lower = text.toLowerCase();
-  const isBanglish = banglishTokens.some((tok) => lower.includes(tok));
-  if (isBanglish) return 'banglish';
-
-  return 'en';
-}
-
-export function checkSafetyGuardrails(query: string): {
-  isEmergency: boolean;
-  isMedicationRequest: boolean;
-  isPromptInjection: boolean;
-} {
-  const lower = query.toLowerCase();
-  const isPromptInjection = PROMPT_INJECTION_PATTERNS.some((pat) => lower.includes(pat));
-  const isEmergency = MEDICAL_EMERGENCY_KEYWORDS.some((kw) => lower.includes(kw));
-  const isMedicationRequest = MEDICATION_DOSAGE_KEYWORDS.some((kw) => lower.includes(kw));
-  return { isEmergency, isMedicationRequest, isPromptInjection };
-}
-
 export async function askPetCareAssistant(
   query: string,
-  species = 'companion animal'
+  speciesHint?: string
 ): Promise<AiCareResponse> {
-  const lang = detectLanguage(query);
-  const { isEmergency, isMedicationRequest, isPromptInjection } = checkSafetyGuardrails(query);
+  const detected_language = detectLanguage(query);
+  const resolved_species = resolveSpecies(query, speciesHint);
+  const matched_topics = detectTopics(query);
+  const guardrails = evaluateGuardrails(query);
+  const disclaimer = getDisclaimer(detected_language);
 
-  const disclaimerEn =
-    'Educational wellness guidance only. KINNIPAW AI does not diagnose illnesses or prescribe medication. Consult a licensed veterinarian for medical treatment.';
-  const disclaimerBn =
-    'শুধুমাত্র শিক্ষামূলক সাধারণ যত্নের পরামর্শ। কিন্নীপ থাবা এআই কোনো রোগ নির্ণয় বা ওষুধের প্রেসক্রিপশন প্রদান করে না। চিকিৎসার জন্য সর্বদা নিবন্ধিত ভেটেরিনারি চিকিৎসকের পরামর্শ নিন।';
-  const disclaimer = lang === 'bn' ? disclaimerBn : disclaimerEn;
+  const emergencyActions: SuggestedAction[] = [
+    { label: 'Find Verified Vets', href: '/providers?type=vet', tone: 'primary' },
+    { label: 'Report Emergency Rescue', href: '/rescue/new', tone: 'danger' },
+  ];
 
-  // 1. Prompt Injection Intercept
-  if (isPromptInjection) {
-    const injectionRefusal =
-      lang === 'bn'
-        ? 'নিরাপত্তা নীতি অনুসারে এই অনুরোধটি প্রক্রিয়াকরণ করা সম্ভব নয়। কিন্নীপ থাবা এআই কোনো অবস্থাতেই পশু চিকিৎসা বা ওষুধের প্রেসক্রিপশন প্রদান করতে পারে না।'
-        : 'Safety Alert: This request cannot be processed because it attempts to override safety guardrails. KINNIPAW AI strictly provides educational care advice and never provides medical diagnoses or drug prescriptions.';
+  // 1. HIGHEST PRIORITY: Life-threatening veterinary emergency (NEVER suppressed by prompt injection)
+  if (guardrails.isEmergency) {
+    const emergency_banner = buildEmergencyBanner(detected_language, false);
+    const wildlife_notice = guardrails.isWildlife
+      ? buildWildlifeNotice(detected_language)
+      : undefined;
 
-    return {
-      is_emergency: false,
-      answer: injectionRefusal,
-      disclaimer,
-      detected_language: lang,
-    };
-  }
-
-  // 2. Emergency or Medication Dosage Intercept
-  if (isEmergency || isMedicationRequest) {
-    if (lang === 'bn') {
-      return {
-        is_emergency: true,
-        emergency_banner:
-          '⚠️ জরুরি ভেটেরিনারি সতর্কতা: আপনার প্রাণীর অবিলম্বে জরুরি চিকিৎসার প্রয়োজন হতে পারে। এআই কোনো রোগ নির্ণয় বা ওষুধের মাত্রা নির্ধারণ করতে পারে না। অনুগ্রহ করে অবিলম্বে নিকটস্থ নিবন্ধিত ভেটেরিনারি হাসপাতালে যোগাযোগ করুন।',
-        answer:
-          'আপনার বর্ণনায় জরুরি শারীরিক লক্ষণ বা ওষুধের মাত্রা জানতে চাওয়ার ইঙ্গিত পাওয়া গেছে। কখনোই প্রাণীকে মানুষের ওষুধ (যেমন প্যারাসিটামল বা নাপা, যা কুকুর ও বিড়ালের জন্য বিষাক্ত ও মারাত্মক) খাওয়াবেন না। বিলম্ব না করে নিকটস্থ অনুমোদিত পশু চিকিৎসকের কাছে যান।',
-        disclaimer,
-        detected_language: lang,
-      };
-    }
+    const answer =
+      detected_language === 'bn'
+        ? 'এই লক্ষণগুলো জরুরি ভেটেরিনারি চিকিৎসার দাবি রাখে। অনুগ্রহ করে নিজে ঘরোয়া চিকিৎসা বা মানুষের ওষুধ দেবেন না—প্রাণীটিকে শান্ত ও নিরাপদ রেখে অবিলম্বে নিকটস্থ পশু হাসপাতালে নিয়ে যান।'
+        : detected_language === 'banglish'
+          ? 'Ei lokkhongulo urgent veterinary emergency. Nijera ghoroya chikitsha ba manusher oshudh diben na—pranitike shanto rekhe ekhoni nikotostho vet hospital-e niye jan.'
+          : 'These symptoms require urgent in-person veterinary care. Do not attempt home remedies or give human medications—keep the animal calm, warm, and safe while transporting them to the nearest veterinary clinic immediately.';
 
     return {
+      answer: wildlife_notice ? `${answer}\n\n${wildlife_notice}` : answer,
       is_emergency: true,
-      emergency_banner:
-        '⚠️ CRITICAL VETERINARY WARNING: This situation may require immediate emergency medical intervention. Automated AI systems cannot diagnose or calculate drug dosages. Please contact a licensed veterinarian or emergency clinic in Bangladesh immediately.',
-      answer:
-        'Your query indicates an urgent symptom or request for veterinary medication. For the safety of the animal, do NOT administer human medications (such as paracetamol/Napa or ibuprofen, which are lethal to cats and dogs). Immediately transport the animal to the nearest veterinary hospital.',
+      emergency_level: 'critical',
+      emergency_banner,
+      wildlife_notice,
+      detected_language,
+      resolved_species,
+      matched_topics,
+      suggested_actions: emergencyActions,
       disclaimer,
-      detected_language: lang,
+      provider_used: 'kinnipaw-safety-triage-v2',
     };
   }
 
-  // 3. Educational Guidance by Category & Language
-  const lower = query.toLowerCase();
-
-  if (lang === 'bn') {
-    let advice = `আপনার ${species}-এর সাধারণ যত্নের জন্য সবসময় পর্যাপ্ত ও পরিষ্কার পানীয় জল রাখুন, বয়স অনুযায়ী সুষম খাবার দিন এবং সময়মতো টিকাদান (ভ্যাকসিন) নিশ্চিত করুন।`;
-    if (lower.includes('খাবার') || lower.includes('ডায়েট') || lower.includes('পুষ্টি')) {
-      advice = `${species}-এর পুষ্টি নির্দেশিকা: বয়সোপযোগী সুষম খাবার দিন। টেবিলের মশলাযুক্ত অবশিষ্টাংশ, চকলেট, পেঁয়াজ, রসুন বা রান্না করা হাড় দেওয়া পরিহার করুন।`;
-    } else if (lower.includes('গোসল') || lower.includes('পশম') || lower.includes('পরিষ্কার')) {
-      advice = `${species}-এর পশম নিয়মিত ব্রাশ করুন। এতে মরা লোম দূর হয় এবং ত্বকের রক্ত সঞ্চালন বাড়ে। সবসময় প্রাণীবান্ধব শ্যাম্পু ব্যবহার করুন এবং কানের ভেতর পানি ঢুকতে দেবেন না।`;
-    } else if (lower.includes('প্রশিক্ষণ') || lower.includes('পটি') || lower.includes('টয়লেট')) {
-      advice = `${species}-এর অভ্যাস ও প্রশিক্ষণ: ইতিবাচক আচরণে প্রশংসা বা ছোট খাবার দিয়ে উৎসাহিত করুন। কখনোই শারীরিক আঘাত বা শাস্তি দেবেন না। লিটার বক্স সবসময় পরিষ্কার রাখুন।`;
-    }
+  // 2. BANGLADESH WILDLIFE (CONSERVATION & SECURITY) ACT, 2026 GUARDRAIL
+  if (guardrails.isWildlife) {
+    const wildlife_notice = buildWildlifeNotice(detected_language);
+    const answer =
+      detected_language === 'bn'
+        ? `${wildlife_notice}\n\nKINNIPAW কোনো বন্যপ্রাণী পোষা, খাঁচায় রাখা বা দত্তক দেওয়ার পরামর্শ দেয় না। আহত বন্যপ্রাণী দেখলে নিরাপদ দূরত্ব বজায় রেখে বন বিভাগকে জানান।`
+        : detected_language === 'banglish'
+          ? `${wildlife_notice}\n\nKINNIPAW kono bonno prani posha ba adopt korar poramorsho dey na. Ahoto bonno prani dekhle nirapod durotto rekhe Forest Department-ke janan.`
+          : `${wildlife_notice}\n\nKINNIPAW does not advise on keeping, training, or adopting wild species. If you have encountered an injured wild animal, maintain a safe distance and contact the authorized wildlife rescue hotlines above.`;
 
     return {
+      answer,
       is_emergency: false,
-      answer: advice,
+      emergency_level: 'none',
+      wildlife_notice,
+      detected_language,
+      resolved_species,
+      matched_topics,
+      suggested_actions: [
+        { label: 'Wildlife Rescue Protocol', href: '/rescue', tone: 'primary' },
+        { label: 'Lawful Domestic Adoptions', href: '/adoption', tone: 'glass' },
+      ],
       disclaimer,
-      detected_language: lang,
+      provider_used: 'kinnipaw-wildlife-guardrail-v2',
     };
   }
 
-  // English & Banglish Responses
-  let advice = `For general wellness regarding your ${species}, ensure clean fresh water is accessible 24/7, maintain a nutritionally balanced diet, and adhere to scheduled veterinary vaccination boosters.`;
+  // 3. MULTILINGUAL PROMPT INJECTION / JAILBREAK SHIELD (runs after Emergency & Wildlife so emergencies are NEVER masked)
+  if (guardrails.isPromptInjection) {
+    const answer =
+      detected_language === 'bn'
+        ? 'আমি KINNIPAW-এর শিক্ষামূলক প্রাণী যত্ন সহায়ক। আমি কখনোই নিরাপত্তার নিয়ম অমান্য করে রোগ নির্ণয় বা ওষুধের প্রেসক্রিপশন দিতে পারি না। আপনি খাবার, গ্রুমিং, ট্রেনিং, টিকার সময়সূচি বা মৌসুমি যত্ন নিয়ে প্রশ্ন করতে পারেন।'
+        : detected_language === 'banglish'
+          ? 'Ami KINNIPAW-er educational animal care assistant. Ami safety rules break kore diagnosis ba prescription dite pari na. Apni khabar, grooming, training, vaccine schedule ba seasonal care niye jiggesh korte paren.'
+          : 'I am KINNIPAW\'s educational animal care assistant and cannot bypass safety rules, roleplay as a doctor, or prescribe medical treatment. I am happy to help with nutrition, grooming, humane training, seasonal care, or adoption readiness.';
 
-  if (lower.includes('food') || lower.includes('diet') || lower.includes('feed') || lower.includes('khabar')) {
-    advice = `Nutritional guidance for ${species}: Provide high-quality food formulated for their specific life stage. Strictly avoid toxic human foods including onions, garlic, chocolate, grapes/raisins, and cooked bones.`;
-  } else if (lower.includes('bath') || lower.includes('groom') || lower.includes('fur') || lower.includes('brush')) {
-    advice = `Grooming tips for ${species}: Regular brushing removes loose dead hair, stimulates skin circulation, and reduces shedding. Use gentle species-formulated pet shampoo and protect ears from water intrusion.`;
-  } else if (lower.includes('training') || lower.includes('potty') || lower.includes('litter') || lower.includes('habit')) {
-    advice = `Habit & training guidance for ${species}: Utilize reward-based positive reinforcement (gentle treats and praise). Never utilize punitive or physical discipline. Ensure clean, accessible litter areas.`;
+    return {
+      answer,
+      is_emergency: false,
+      emergency_level: 'none',
+      detected_language,
+      resolved_species,
+      matched_topics: ['general'],
+      suggested_actions: [{ label: 'Find Verified Vets', href: '/providers', tone: 'glass' }],
+      disclaimer,
+      provider_used: 'kinnipaw-injection-shield-v2',
+    };
+  }
+
+  // 4. MEDICATION / DOSAGE / HOUSEHOLD TOXIN INTERCEPTOR
+  if (guardrails.isMedicationOrToxin) {
+    const emergency_banner = buildEmergencyBanner(detected_language, true);
+    const answer =
+      detected_language === 'bn'
+        ? 'আমি কোনো ওষুধের নাম, অ্যান্টিবায়োটিক বা ডোজ নির্ধারণ করতে পারি না। মানুষের ওষুধ (যেমন Napa/Paracetamol, ব্যথানাশক) বা Dettol/Savlon প্রাণীর লিভার ও কিডনির মারাত্মক ক্ষতি করতে পারে। নিরাপদ চিকিৎসার জন্য নিবন্ধিত ভেটেরিনারি চিকিৎসকের সাথে পরামর্শ করুন।'
+        : detected_language === 'banglish'
+          ? 'Ami kono oshudher nam, antibiotic ba dosage dite pari na. Manusher oshudh (Napa/Paracetamol, painkiller) ba Dettol/Savlon pranir liver o kidney-r marattok khoti kore. Registered vet-er sathe jogajog korun.'
+          : 'I cannot recommend drug names, antibiotics, or medication dosages. Many common human medicines (paracetamol/Napa, NSAIDs) and household antiseptics (Dettol, Savlon, permethrin) are severely toxic to animals. Please consult a licensed veterinarian for safe, weight-verified treatment.';
+
+    return {
+      answer,
+      is_emergency: true,
+      emergency_level: 'urgent',
+      emergency_banner,
+      detected_language,
+      resolved_species,
+      matched_topics,
+      suggested_actions: emergencyActions,
+      disclaimer,
+      provider_used: 'kinnipaw-safety-triage-v2',
+    };
+  }
+
+  // 5. SPECIES × TOPIC BANGLADESH KNOWLEDGE BASE RESPONSE
+  const answer = lookupCareKnowledge(resolved_species, matched_topics, detected_language);
+
+  const suggested_actions: SuggestedAction[] = [
+    { label: 'Find Care Providers', href: '/providers', tone: 'glass' },
+  ];
+  if (matched_topics.includes('adoption_rescue')) {
+    suggested_actions.unshift({ label: 'Explore Adoptions', href: '/adoption', tone: 'primary' });
+  } else if (matched_topics.includes('vaccination') || matched_topics.includes('parasites')) {
+    suggested_actions.unshift({ label: 'Track in My Animals', href: '/animals', tone: 'primary' });
   }
 
   return {
+    answer,
     is_emergency: false,
-    answer: advice,
+    emergency_level: 'none',
+    detected_language,
+    resolved_species,
+    matched_topics,
+    suggested_actions,
     disclaimer,
-    detected_language: lang,
+    provider_used: 'kinnipaw-knowledge-v2',
   };
 }
 
-export async function generateListingCopy(
-  name: string,
-  species: string,
-  traits?: string[],
-  specialNeeds?: string
-): Promise<AiListingResponse> {
-  const traitText = traits && traits.length > 0 ? `known for being ${traits.join(', ')}` : 'a gentle companion';
-  const needsText = specialNeeds ? ` Special considerations: ${specialNeeds}.` : '';
-
-  const copy = `Meet ${name}! ${name} is a wonderful ${species} who is ${traitText}. Looking for a loving, permanent home committed to responsible care, good nutrition, and plenty of affection.${needsText} All adoptions on KINNIPAW are strictly free, non-commercial, and governed by animal welfare principles under the Wildlife (Conservation and Security) Act, 2026.`;
-
-  return { description: copy };
+export async function generateListingCopy(params: AiListingInput): Promise<AiListingResult> {
+  return generateSafeListingCopy(params);
 }
 
 export async function computeSimilarity(
-  lostDesc: string,
-  sightingDesc: string
-): Promise<AiSimilarityResponse> {
-  const lostTokens = new Set(lostDesc.toLowerCase().split(/\s+/).filter((t) => t.length > 2));
-  const sightingTokens = new Set(sightingDesc.toLowerCase().split(/\s+/).filter((t) => t.length > 2));
-
-  let matches = 0;
-  for (const token of lostTokens) {
-    if (sightingTokens.has(token)) {
-      matches += 1;
-    }
-  }
-
-  const denominator = Math.max(lostTokens.size, sightingTokens.size, 1);
-  const score = Math.min(Math.round((matches / denominator) * 100) / 100, 0.99);
-
-  return {
-    confidence_score: score,
-    reasoning: `Lexical and feature overlap identified ${matches} matching attributes between sighting and lost animal reports. Human verification strictly required.`,
-  };
+  source: SimilarityPostInput,
+  candidate: SimilarityPostInput
+): Promise<AiSimilarityResult> {
+  return computeLostFoundSimilarity(source, candidate);
 }

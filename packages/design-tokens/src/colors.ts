@@ -29,8 +29,22 @@ export const colors = {
   surface: {
     ivory: '#FAF9F6', // Warm Ivory
     charcoal: '#252A27', // Deep Charcoal
+    ink: '#17211D', // Deep Forest Ink
+    mutedInk: '#4E5D55', // Accessible Muted Forest Gray
     neutral: '#E8E6E0', // Soft Neutral
     terracotta: '#D98769', // Soft Terracotta
+  },
+  glass: {
+    light: 'rgba(255, 255, 255, 0.72)',
+    strong: 'rgba(255, 255, 255, 0.84)',
+    subtle: 'rgba(255, 255, 255, 0.48)',
+    dark: 'rgba(20, 46, 36, 0.86)',
+    border: 'rgba(255, 255, 255, 0.76)',
+    borderSubtle: 'rgba(36, 91, 69, 0.12)',
+    highlight: 'rgba(255, 255, 255, 0.92)',
+    tintForest: 'rgba(36, 91, 69, 0.08)',
+    tintSage: 'rgba(102, 133, 108, 0.12)',
+    tintTerracotta: 'rgba(217, 135, 105, 0.11)',
   },
   status: {
     success: '#16A34A',

@@ -1,76 +1,128 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { createSuccessResponse, createErrorResponse, updateAdoptionApplicationSchema } from '@kinnipaw/contracts';
+import { type NextRequest } from 'next/server';
+import { updateAdoptionApplicationSchema } from '@kinnipaw/contracts';
 import { sanitizeInput } from '@kinnipaw/utils';
 import { createClient } from '@/lib/supabase/server';
+import {
+  CACHE_PRIVATE_NO_STORE,
+  apiError,
+  apiOk,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseJsonBody,
+  parseUuidParam,
+} from '@/lib/api/http';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
+
+interface ListingRelation {
+  id: string;
+  listed_by: string;
+  listing_status: string;
+}
+
+const ALLOWED_TRANSITIONS: Record<string, readonly string[]> = {
+  submitted: ['under_review', 'approved', 'rejected', 'withdrawn'],
+  under_review: ['approved', 'rejected', 'withdrawn'],
+  approved: [],
+  rejected: [],
+  withdrawn: [],
+};
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
     const { id } = await params;
+    const idCheck = parseUuidParam(id, 'application ID', requestId);
+    if (!idCheck.ok) return idCheck.response;
+
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required', requestId),
-        { status: 401 }
-      );
+      return apiError('UNAUTHENTICATED', 'Authentication required.', requestId, 401);
     }
 
-    const { data: application, error } = await supabase
-      .from('adoption_applications')
-      .select(`
-        *,
-        applicant:profiles(id, username, display_name, avatar_path, city, area_label),
-        listing:adoption_listings(
+    const rl = enforceRateLimit(
+      request,
+      'adoption:applications:get',
+      RATE_LIMIT_PRESETS.read,
+      requestId,
+      user.id
+    );
+    if (rl.response) return rl.response;
+
+    const [appRes, historyRes] = await Promise.all([
+      supabase
+        .from('adoption_applications')
+        .select(`
           id,
-          listed_by,
-          listing_status,
-          animal:animals(
-            *,
-            species:species(common_name),
-            media:animal_media(media_url, is_primary)
+          listing_id,
+          applicant_id,
+          application_status,
+          answers,
+          submitted_at,
+          updated_at,
+          applicant:profiles(id, username, display_name, avatar_path, city, area_label),
+          listing:adoption_listings(
+            id,
+            listed_by,
+            listing_status,
+            animal:animals(
+              *,
+              species:species(common_name),
+              media:animal_media(media_url, is_primary)
+            )
           )
-        )
-      `)
-      .eq('id', id)
-      .single();
+        `)
+        .eq('id', idCheck.value)
+        .maybeSingle(),
+      supabase
+        .from('adoption_status_history')
+        .select('*')
+        .eq('application_id', idCheck.value)
+        .order('changed_at', { ascending: true })
+        .limit(100),
+    ]);
 
-    if (error || !application) {
-      return NextResponse.json(
-        createErrorResponse('NOT_FOUND', 'Application not found', requestId),
-        { status: 404 }
-      );
+    if (appRes.error) {
+      logServerError('adoption:applications:id:GET', requestId, appRes.error);
+      return apiError('DATABASE_ERROR', 'Failed to load application.', requestId, 500, null, rl.headers);
     }
 
-    const listing = (application as any).listing;
+    const application = appRes.data;
+    if (!application) {
+      return apiError('NOT_FOUND', 'Application not found.', requestId, 404, null, rl.headers);
+    }
+
+    const rawListing = (application as { listing?: ListingRelation | ListingRelation[] | null }).listing;
+    const listing = Array.isArray(rawListing) ? rawListing[0] : rawListing;
+
     if (application.applicant_id !== user.id && listing?.listed_by !== user.id) {
-      return NextResponse.json(
-        createErrorResponse('FORBIDDEN', 'Access denied to this application', requestId),
-        { status: 403 }
-      );
+      return apiError('FORBIDDEN', 'Access denied to this application.', requestId, 403, null, rl.headers);
     }
 
-    // Fetch status history
-    const { data: history } = await supabase
-      .from('adoption_status_history')
-      .select('*')
-      .eq('application_id', id)
-      .order('changed_at', { ascending: true });
+    if (historyRes.error) {
+      logServerError('adoption:applications:id:GET:history', requestId, historyRes.error);
+    }
 
-    return NextResponse.json(
-      createSuccessResponse({ ...application, history: history || [] }, requestId)
+    return apiOk(
+      { ...application, history: historyRes.data ?? [] },
+      requestId,
+      {
+        cacheControl: CACHE_PRIVATE_NO_STORE,
+        headers: rl.headers,
+      }
     );
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('adoption:applications:id:GET', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }
 
@@ -78,29 +130,34 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
     const { id } = await params;
+    const idCheck = parseUuidParam(id, 'application ID', requestId);
+    if (!idCheck.ok) return idCheck.response;
+
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required', requestId),
-        { status: 401 }
-      );
+      return apiError('UNAUTHENTICATED', 'Authentication required.', requestId, 401);
     }
 
-    const json = await request.json();
-    const parsed = updateAdoptionApplicationSchema.safeParse(json);
+    const rl = enforceRateLimit(
+      request,
+      'adoption:applications:update',
+      RATE_LIMIT_PRESETS.mutation,
+      requestId,
+      user.id
+    );
+    if (rl.response) return rl.response;
 
-    if (!parsed.success) {
-      return NextResponse.json(
-        createErrorResponse('VALIDATION_ERROR', 'Invalid update data', requestId, parsed.error.format()),
-        { status: 422 }
-      );
-    }
+    const body = await parseJsonBody(request, updateAdoptionApplicationSchema, requestId);
+    if (!body.ok) return body.response;
 
     const { data: application, error: appError } = await supabase
       .from('adoption_applications')
@@ -108,86 +165,139 @@ export async function PATCH(
         id,
         applicant_id,
         application_status,
-        listing:adoption_listings(id, listed_by)
+        listing:adoption_listings(id, listed_by, listing_status)
       `)
-      .eq('id', id)
-      .single();
+      .eq('id', idCheck.value)
+      .maybeSingle();
 
-    if (appError || !application) {
-      return NextResponse.json(
-        createErrorResponse('NOT_FOUND', 'Application not found', requestId),
-        { status: 404 }
-      );
+    if (appError) {
+      logServerError('adoption:applications:id:PATCH:fetch', requestId, appError);
+      return apiError('DATABASE_ERROR', 'Failed to load application.', requestId, 500, null, rl.headers);
     }
 
-    const listing = (application as any).listing;
+    if (!application) {
+      return apiError('NOT_FOUND', 'Application not found.', requestId, 404, null, rl.headers);
+    }
+
+    const rawListing = (application as { listing?: ListingRelation | ListingRelation[] | null }).listing;
+    const listing = Array.isArray(rawListing) ? rawListing[0] : rawListing;
+
     const isLister = listing?.listed_by === user.id;
     const isApplicant = application.applicant_id === user.id;
 
     if (!isLister && !isApplicant) {
-      return NextResponse.json(
-        createErrorResponse('FORBIDDEN', 'Access denied to this application', requestId),
-        { status: 403 }
-      );
+      return apiError('FORBIDDEN', 'Access denied to this application.', requestId, 403, null, rl.headers);
     }
 
-    // Validate permitted transitions
-    const newStatus = parsed.data.application_status;
+    const currentStatus = application.application_status;
+    const newStatus = body.data.application_status;
+
+    // Role checks for permitted actions
     if (newStatus === 'withdrawn' && !isApplicant) {
-      return NextResponse.json(
-        createErrorResponse('FORBIDDEN', 'Only the applicant can withdraw an application', requestId),
-        { status: 403 }
+      return apiError(
+        'FORBIDDEN',
+        'Only the applicant can withdraw an application.',
+        requestId,
+        403,
+        null,
+        rl.headers
       );
     }
 
     if ((newStatus === 'approved' || newStatus === 'rejected' || newStatus === 'under_review') && !isLister) {
-      return NextResponse.json(
-        createErrorResponse('FORBIDDEN', 'Only the listing owner can review applications', requestId),
-        { status: 403 }
+      return apiError(
+        'FORBIDDEN',
+        'Only the listing owner can review applications.',
+        requestId,
+        403,
+        null,
+        rl.headers
+      );
+    }
+
+    // State machine transition guard: reject invalid transitions (e.g., approving withdrawn/rejected/approved apps)
+    const allowedNext = ALLOWED_TRANSITIONS[currentStatus] ?? [];
+    if (!allowedNext.includes(newStatus)) {
+      return apiError(
+        'CONFLICT',
+        `Cannot transition application from '${currentStatus}' to '${newStatus}'.`,
+        requestId,
+        409,
+        null,
+        rl.headers
+      );
+    }
+
+    // Cannot approve an application when the listing is already adopted or closed
+    if (
+      newStatus === 'approved' &&
+      (!listing || listing.listing_status === 'adopted' || listing.listing_status === 'closed')
+    ) {
+      return apiError(
+        'CONFLICT',
+        'Cannot approve application because this listing has already been adopted or closed.',
+        requestId,
+        409,
+        null,
+        rl.headers
       );
     }
 
     const { data: updatedApp, error: updateError } = await supabase
       .from('adoption_applications')
       .update({ application_status: newStatus })
-      .eq('id', id)
+      .eq('id', idCheck.value)
       .select()
       .single();
 
     if (updateError) {
-      return NextResponse.json(
-        createErrorResponse('DATABASE_ERROR', updateError.message, requestId),
-        { status: 400 }
-      );
+      logServerError('adoption:applications:id:PATCH:update', requestId, updateError);
+      return apiError('DATABASE_ERROR', 'Failed to update application status.', requestId, 400, null, rl.headers);
     }
 
-    // If status is approved, update listing status to adopted
+    // If approved, transition the listing status to adopted
     if (newStatus === 'approved' && listing?.id) {
-      await supabase
+      const { error: listingUpdateError } = await supabase
         .from('adoption_listings')
         .update({ listing_status: 'adopted' })
-        .eq('id', listing.id);
+        .eq('id', listing.id)
+        .eq('listed_by', user.id);
+
+      if (listingUpdateError) {
+        logServerError('adoption:applications:id:PATCH:listing', requestId, listingUpdateError);
+      }
     }
 
-    // Add optional note to history if provided
-    if (parsed.data.notes) {
-      await supabase
+    // DB trigger trg_adoption_status_history records status transitions automatically.
+    // Update notes on the trigger-created history row instead of inserting a duplicate row.
+    if (body.data.notes) {
+      const sanitizedNotes = sanitizeInput(body.data.notes);
+      const { data: latestHistory } = await supabase
         .from('adoption_status_history')
-        .insert({
-          application_id: id,
-          from_status: application.application_status,
-          to_status: newStatus,
-          changed_by: user.id,
-          notes: sanitizeInput(parsed.data.notes),
-        });
+        .select('id')
+        .eq('application_id', idCheck.value)
+        .order('changed_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (latestHistory) {
+        const { error: notesError } = await supabase
+          .from('adoption_status_history')
+          .update({ notes: sanitizedNotes })
+          .eq('id', latestHistory.id);
+
+        if (notesError) {
+          logServerError('adoption:applications:id:PATCH:notes', requestId, notesError);
+        }
+      }
     }
 
-    return NextResponse.json(createSuccessResponse(updatedApp, requestId));
+    return apiOk(updatedApp, requestId, {
+      cacheControl: CACHE_PRIVATE_NO_STORE,
+      headers: rl.headers,
+    });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('adoption:applications:id:PATCH', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }

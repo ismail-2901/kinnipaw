@@ -36,14 +36,14 @@ describe('Zod Contracts & Input Validation', () => {
   it('validates community post payload correctly', () => {
     const valid = createPostSchema.safeParse({
       body: 'Looking for a playful companion for my rescued puppy!',
-      post_type: 'general',
+      post_type: 'text',
       visibility: 'public',
     });
     expect(valid.success).toBe(true);
 
     const empty = createPostSchema.safeParse({
       body: '',
-      post_type: 'general',
+      post_type: 'text',
       visibility: 'public',
     });
     expect(empty.success).toBe(false);

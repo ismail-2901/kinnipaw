@@ -1,15 +1,104 @@
 import React from 'react';
 import Link from 'next/link';
+import { formatBdDateTime } from '@kinnipaw/utils';
 import { createClient } from '@/lib/supabase/server';
+import { getStaffContext } from '@/lib/auth/guards';
+import {
+  GlassAlert,
+  GlassBadge,
+  GlassCard,
+  GlassEmptyState,
+  GlassHero,
+  GlassLinkButton,
+  GlassPageContainer,
+} from '@/components/ui/liquid';
+import {
+  AlertTriangleIcon,
+  ArrowLeftIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  FileTextIcon,
+  HomeIcon,
+  LockIcon,
+  LogInIcon,
+  ShieldCheckIcon,
+} from '@/components/ui/icons';
 import { ReportActionButtons } from './ReportActionButtons';
 
 interface AdminReportsPageProps {
   searchParams: Promise<{ status?: string }>;
 }
 
+interface ReporterProfile {
+  username: string | null;
+  display_name: string | null;
+}
+
+interface ContentReportRow {
+  id: string;
+  reason: string;
+  details: string | null;
+  report_status: string;
+  created_at: string;
+  reviewed_at: string | null;
+  post_id: string | null;
+  comment_id: string | null;
+  profile_id: string | null;
+  listing_id: string | null;
+  rescue_case_id: string | null;
+  lost_found_post_id: string | null;
+  reporter: ReporterProfile | ReporterProfile[] | null;
+}
+
+const VALID_REPORT_STATUSES = new Set([
+  'pending',
+  'under_review',
+  'resolved',
+  'dismissed',
+  'all',
+]);
+
 export default async function AdminReportsQueuePage({ searchParams }: AdminReportsPageProps) {
-  const { status = 'pending' } = await searchParams;
   const supabase = await createClient();
+  const staff = await getStaffContext(supabase);
+
+  if (!staff || !staff.isStaff) {
+    return (
+      <GlassPageContainer size="narrow" className="py-8 sm:py-14">
+        <GlassCard variant="strong" padding="lg" className="text-center space-y-4">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-gradient-to-br from-red-50 to-white/90 text-[#DC2626] border border-red-200/70 shadow-inner">
+            <LockIcon size={28} />
+          </div>
+          <GlassBadge tone="crimson" icon={<ShieldCheckIcon size={12} />}>
+            Moderation Access Restricted
+          </GlassBadge>
+          <h1 className="text-xl font-extrabold text-[#17211D]">
+            {staff ? 'Permission Denied' : 'Staff Sign-In Required'}
+          </h1>
+          <p className="mx-auto max-w-md text-sm text-[#4E5D55] leading-relaxed">
+            {staff
+              ? 'Only authorized KINNIPAW moderators and administrators can review community safety reports.'
+              : 'Sign in with a verified staff account to access the Content Moderation Queue.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            {!staff && (
+              <GlassLinkButton href="/sign-in" variant="primary" size="md">
+                <LogInIcon size={16} />
+                <span>Sign In</span>
+              </GlassLinkButton>
+            )}
+            <GlassLinkButton href="/" variant={staff ? 'primary' : 'glass'} size="md">
+              <HomeIcon size={16} />
+              <span>Return Home</span>
+            </GlassLinkButton>
+          </div>
+        </GlassCard>
+      </GlassPageContainer>
+    );
+  }
+
+  const { status: rawStatus } = await searchParams;
+  const status = rawStatus && VALID_REPORT_STATUSES.has(rawStatus) ? rawStatus : 'pending';
 
   let query = supabase
     .from('content_reports')
@@ -28,130 +117,212 @@ export default async function AdminReportsQueuePage({ searchParams }: AdminRepor
       lost_found_post_id,
       reporter:profiles!reporter_id(username, display_name)
     `)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .limit(50);
 
   if (status !== 'all') {
-    query = query.eq('report_status', status as any);
+    query = query.eq('report_status', status);
   }
 
-  const { data: reports } = await query;
-  const items = reports || [];
+  const { data: reports, error } = await query;
+  const items = (reports as ContentReportRow[] | null) || [];
+
+  const statusFilters = [
+    { label: 'Pending Review', value: 'pending', danger: true },
+    { label: 'Under Investigation', value: 'under_review', danger: false },
+    { label: 'Resolved', value: 'resolved', danger: false },
+    { label: 'Dismissed', value: 'dismissed', danger: false },
+    { label: 'All Reports', value: 'all', danger: false },
+  ];
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6]">
-      {/* Header */}
-      <header className="border-b border-[#E8E6E0] bg-white px-6 py-4">
-        <div className="mx-auto flex max-w-6xl items-center justify-between">
-          <div className="flex items-center gap-6">
-            <Link href="/admin" className="text-2xl font-black text-[#245B45]">
-              KINNIPAW
-            </Link>
-            <span className="rounded-full bg-rose-100 px-3 py-1 text-xs font-bold uppercase tracking-wider text-rose-800">
-              Moderation Review Queue
-            </span>
-          </div>
-          <Link href="/admin" className="text-sm font-semibold text-gray-600 hover:text-[#245B45]">
-            ← Back to Operations
-          </Link>
-        </div>
-      </header>
+    <GlassPageContainer className="space-y-6">
+      <GlassHero
+        eyebrow={
+          <GlassBadge tone="dark" icon={<ShieldCheckIcon size={13} />}>
+            Moderation Review Queue
+          </GlassBadge>
+        }
+        title="Content Moderation Queue"
+        description="Human-in-the-loop review for animal welfare reports, Wildlife Act 2026 compliance, and community safety."
+        actions={
+          <>
+            <GlassLinkButton href="/admin" variant="glass" size="sm">
+              <ArrowLeftIcon size={15} />
+              <span>Back to Operations</span>
+            </GlassLinkButton>
+            <GlassLinkButton href="/admin/audit-logs" variant="glass" size="sm">
+              <FileTextIcon size={15} />
+              <span>Audit Logs</span>
+            </GlassLinkButton>
+          </>
+        }
+      />
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-6 py-10">
-        <div className="mb-6 flex flex-wrap gap-2 border-b border-[#E8E6E0] pb-4">
-          <Link
-            href="/admin/reports?status=pending"
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-              status === 'pending'
-                ? 'bg-rose-600 text-white'
-                : 'bg-white text-gray-700 border border-[#E8E6E0] hover:bg-gray-50'
-            }`}
-          >
-            Pending Review
-          </Link>
-          <Link
-            href="/admin/reports?status=under_review"
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-              status === 'under_review'
-                ? 'bg-amber-600 text-white'
-                : 'bg-white text-gray-700 border border-[#E8E6E0] hover:bg-gray-50'
-            }`}
-          >
-            Under Investigation
-          </Link>
-          <Link
-            href="/admin/reports?status=resolved"
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-              status === 'resolved'
-                ? 'bg-emerald-700 text-white'
-                : 'bg-white text-gray-700 border border-[#E8E6E0] hover:bg-gray-50'
-            }`}
-          >
-            Resolved
-          </Link>
-          <Link
-            href="/admin/reports?status=all"
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-              status === 'all'
-                ? 'bg-gray-800 text-white'
-                : 'bg-white text-gray-700 border border-[#E8E6E0] hover:bg-gray-50'
-            }`}
-          >
-            All Reports
-          </Link>
+      {/* Filter Pill Bar */}
+      <GlassCard
+        variant="subtle"
+        padding="sm"
+        className="flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {statusFilters.map((filter) => {
+            const active = status === filter.value;
+            const activeClass = filter.danger ? 'liquid-pill-danger' : 'liquid-pill-active';
+            return (
+              <Link
+                key={filter.value}
+                href={`/admin/reports?status=${filter.value}`}
+                className={`liquid-pill ${active ? activeClass : ''}`}
+              >
+                {filter.label}
+              </Link>
+            );
+          })}
         </div>
 
-        {items.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[#D5D2CA] bg-white p-12 text-center">
-            <span className="text-4xl">✨</span>
-            <h2 className="mt-3 text-lg font-bold text-[#252A27]">Queue is clear</h2>
-            <p className="mt-1 text-xs text-gray-500">
-              No reports currently matching the filter &quot;{status}&quot;.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-hidden rounded-2xl border border-[#E8E6E0] bg-white divide-y divide-[#E8E6E0] shadow-sm">
-            {items.map((r) => {
-              const reporterObj = Array.isArray(r.reporter) ? r.reporter[0] : r.reporter;
-              const reasonBadge =
-                r.reason === 'animal_cruelty' || r.reason === 'illegal_trade'
-                  ? 'bg-red-100 text-red-800 border-red-300'
-                  : 'bg-amber-100 text-amber-800 border-amber-300';
+        <GlassBadge tone="neutral">
+          {items.length} {items.length === 1 ? 'Report' : 'Reports'}
+        </GlassBadge>
+      </GlassCard>
 
-              return (
-                <div key={r.id} className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-3">
-                      <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${reasonBadge}`}>
-                        {r.reason.replace(/_/g, ' ')}
-                      </span>
-                      <span className="text-xs text-gray-400 capitalize">
-                        Status: <strong>{r.report_status}</strong>
-                      </span>
-                      <span className="text-xs text-gray-400">
-                        {new Date(r.created_at).toLocaleString()}
-                      </span>
+      {error && (
+        <GlassAlert
+          tone="danger"
+          icon={<AlertTriangleIcon size={17} />}
+          title="Unable to load moderation queue"
+        >
+          Could not fetch content reports right now. Please refresh and try again.
+        </GlassAlert>
+      )}
+
+      {!error && items.length === 0 ? (
+        <GlassEmptyState
+          icon={<CheckCircleIcon size={28} />}
+          title="Queue is clear"
+          description={`No reports currently matching the filter "${status.replace(/_/g, ' ')}".`}
+        />
+      ) : (
+        !error && (
+          <GlassCard variant="strong" padding="none" className="overflow-hidden">
+            <div className="divide-y divide-[#245B45]/10">
+              {items.map((r) => {
+                const reporterObj = Array.isArray(r.reporter) ? r.reporter[0] : r.reporter;
+                const isCritical =
+                  r.reason === 'animal_cruelty' || r.reason === 'illegal_trade';
+                const isFinalized =
+                  r.report_status === 'resolved' || r.report_status === 'dismissed';
+                const statusTone =
+                  r.report_status === 'resolved'
+                    ? 'emerald'
+                    : r.report_status === 'under_review'
+                    ? 'amber'
+                    : r.report_status === 'dismissed'
+                    ? 'neutral'
+                    : 'crimson';
+
+                return (
+                  <div
+                    key={r.id}
+                    className="flex flex-col justify-between gap-4 p-5 transition hover:bg-white/50 lg:flex-row lg:items-start sm:p-6"
+                  >
+                    <div className="min-w-0 flex-1 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <GlassBadge
+                          tone={isCritical ? 'crimson' : 'amber'}
+                          icon={
+                            isCritical ? (
+                              <AlertTriangleIcon size={12} />
+                            ) : (
+                              <ShieldCheckIcon size={12} />
+                            )
+                          }
+                          className="uppercase tracking-wider text-[11px]"
+                        >
+                          {r.reason.replace(/_/g, ' ')}
+                        </GlassBadge>
+
+                        <GlassBadge tone={statusTone} className="capitalize">
+                          Status: {r.report_status.replace(/_/g, ' ')}
+                        </GlassBadge>
+
+                        <span className="inline-flex items-center gap-1 text-xs text-[#4E5D55]">
+                          <ClockIcon size={12} className="shrink-0" />
+                          <span>{formatBdDateTime(r.created_at)}</span>
+                        </span>
+                      </div>
+
+                      <p className="text-sm font-medium leading-relaxed text-[#17211D] break-words">
+                        {r.details || 'No additional details provided by reporter.'}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#4E5D55]">
+                        <span className="rounded-full border border-[#245B45]/12 bg-white/65 px-2.5 py-0.5">
+                          Reporter:{' '}
+                          <strong className="text-[#17211D]">
+                            @{reporterObj?.username || 'member'}
+                          </strong>
+                        </span>
+                        {r.post_id && (
+                          <span className="rounded-full border border-[#245B45]/12 bg-white/65 px-2.5 py-0.5 font-mono text-[11px]">
+                            Target: Post ({r.post_id.slice(0, 8)}...)
+                          </span>
+                        )}
+                        {r.listing_id && (
+                          <span className="rounded-full border border-[#245B45]/12 bg-white/65 px-2.5 py-0.5 font-mono text-[11px]">
+                            Target: Adoption Listing ({r.listing_id.slice(0, 8)}...)
+                          </span>
+                        )}
+                        {r.rescue_case_id && (
+                          <span className="rounded-full border border-[#245B45]/12 bg-white/65 px-2.5 py-0.5 font-mono text-[11px]">
+                            Target: Rescue Case ({r.rescue_case_id.slice(0, 8)}...)
+                          </span>
+                        )}
+                        {r.lost_found_post_id && (
+                          <span className="rounded-full border border-[#245B45]/12 bg-white/65 px-2.5 py-0.5 font-mono text-[11px]">
+                            Target: Lost/Found ({r.lost_found_post_id.slice(0, 8)}...)
+                          </span>
+                        )}
+                        {r.comment_id && (
+                          <span className="rounded-full border border-[#245B45]/12 bg-white/65 px-2.5 py-0.5 font-mono text-[11px]">
+                            Target: Comment ({r.comment_id.slice(0, 8)}...)
+                          </span>
+                        )}
+                        {r.profile_id && (
+                          <span className="rounded-full border border-[#245B45]/12 bg-white/65 px-2.5 py-0.5 font-mono text-[11px]">
+                            Target: Profile ({r.profile_id.slice(0, 8)}...)
+                          </span>
+                        )}
+                      </div>
                     </div>
 
-                    <p className="mt-2 text-sm text-[#252A27] font-medium">
-                      {r.details || 'No additional details provided by reporter.'}
-                    </p>
-
-                    <div className="mt-2 flex flex-wrap gap-3 text-xs text-gray-500">
-                      <span>Reporter: <strong>@{reporterObj?.username || 'member'}</strong></span>
-                      {r.post_id && <span>Target: Post ({r.post_id.slice(0, 8)}...)</span>}
-                      {r.listing_id && <span>Target: Adoption Listing ({r.listing_id.slice(0, 8)}...)</span>}
-                      {r.rescue_case_id && <span>Target: Rescue Case ({r.rescue_case_id.slice(0, 8)}...)</span>}
+                    <div className="w-full lg:w-80 shrink-0">
+                      {isFinalized ? (
+                        <div className="rounded-2xl liquid-glass-subtle px-3.5 py-2.5 text-xs text-[#4E5D55]">
+                          <p className="font-semibold text-[#17211D] capitalize">
+                            Finalized: {r.report_status}
+                          </p>
+                          {r.reviewed_at && (
+                            <p className="mt-0.5 text-[11px]">
+                              Reviewed {formatBdDateTime(r.reviewed_at)}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <ReportActionButtons
+                          reportId={r.id}
+                          canDeleteContent={Boolean(r.post_id || r.comment_id)}
+                          canSuspendUser={Boolean(r.profile_id || r.post_id || r.comment_id)}
+                        />
+                      )}
                     </div>
                   </div>
-
-                  <ReportActionButtons reportId={r.id} />
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </main>
-    </div>
+                );
+              })}
+            </div>
+          </GlassCard>
+        )
+      )}
+    </GlassPageContainer>
   );
 }

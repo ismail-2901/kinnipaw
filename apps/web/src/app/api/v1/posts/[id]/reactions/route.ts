@@ -1,7 +1,18 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { type NextRequest } from 'next/server';
 import { z } from 'zod';
-import { createSuccessResponse, createErrorResponse } from '@kinnipaw/contracts';
 import { createClient } from '@/lib/supabase/server';
+import {
+  CACHE_PRIVATE_NO_STORE,
+  apiCreated,
+  apiError,
+  apiOk,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseJsonBody,
+  parseUuidParam,
+} from '@/lib/api/http';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
 
 const reactionSchema = z.object({
   reaction_type: z.enum(['like', 'love', 'support', 'celebrate']).default('like'),
@@ -12,79 +23,110 @@ interface RouteParams {
 }
 
 export async function POST(request: NextRequest, { params }: RouteParams) {
-  const { id } = await params;
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
+    const { id } = await params;
+    const idCheck = parseUuidParam(id, 'post ID', requestId);
+    if (!idCheck.ok) return idCheck.response;
+
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required', requestId),
-        { status: 401 }
-      );
+      return apiError('UNAUTHENTICATED', 'Authentication required.', requestId, 401);
     }
 
-    const json = await request.json();
-    const parsed = reactionSchema.safeParse(json);
+    const rl = enforceRateLimit(
+      request,
+      'posts:reactions:toggle',
+      RATE_LIMIT_PRESETS.mutation,
+      requestId,
+      user.id
+    );
+    if (rl.response) return rl.response;
 
-    if (!parsed.success) {
-      return NextResponse.json(
-        createErrorResponse('VALIDATION_ERROR', 'Invalid reaction type', requestId, parsed.error.format()),
-        { status: 422 }
-      );
-    }
+    const body = await parseJsonBody(request, reactionSchema, requestId);
+    if (!body.ok) return body.response;
 
     // Check if user already reacted
-    const { data: existing } = await supabase
+    const { data: existing, error: fetchError } = await supabase
       .from('reactions')
       .select('id, reaction_type')
-      .eq('post_id', id)
+      .eq('post_id', idCheck.value)
       .eq('user_id', user.id)
       .maybeSingle();
 
+    if (fetchError) {
+      logServerError('posts:reactions:POST:fetch', requestId, fetchError);
+      return apiError('DATABASE_ERROR', 'Failed to check existing reaction.', requestId, 500, null, rl.headers);
+    }
+
     if (existing) {
-      if (existing.reaction_type === parsed.data.reaction_type) {
-        // Toggle off
-        await supabase.from('reactions').delete().eq('id', existing.id);
-        return NextResponse.json(createSuccessResponse({ action: 'removed' }, requestId));
-      } else {
-        // Update reaction type
-        const { data: updated } = await supabase
+      if (existing.reaction_type === body.data.reaction_type) {
+        const { error: deleteError } = await supabase
           .from('reactions')
-          .update({ reaction_type: parsed.data.reaction_type })
+          .delete()
           .eq('id', existing.id)
-          .select()
-          .single();
-        return NextResponse.json(createSuccessResponse({ action: 'updated', reaction: updated }, requestId));
+          .eq('user_id', user.id);
+
+        if (deleteError) {
+          logServerError('posts:reactions:POST:delete', requestId, deleteError);
+          return apiError('DATABASE_ERROR', 'Failed to remove reaction.', requestId, 400, null, rl.headers);
+        }
+
+        return apiOk(
+          { action: 'removed' },
+          requestId,
+          { cacheControl: CACHE_PRIVATE_NO_STORE, headers: rl.headers }
+        );
       }
+
+      const { data: updated, error: updateError } = await supabase
+        .from('reactions')
+        .update({ reaction_type: body.data.reaction_type })
+        .eq('id', existing.id)
+        .eq('user_id', user.id)
+        .select('id, post_id, reaction_type, created_at')
+        .single();
+
+      if (updateError) {
+        logServerError('posts:reactions:POST:update', requestId, updateError);
+        return apiError('DATABASE_ERROR', 'Failed to update reaction.', requestId, 400, null, rl.headers);
+      }
+
+      return apiOk(
+        { action: 'updated', reaction: updated },
+        requestId,
+        { cacheControl: CACHE_PRIVATE_NO_STORE, headers: rl.headers }
+      );
     }
 
     // Insert new reaction
     const { data: created, error } = await supabase
       .from('reactions')
       .insert({
-        post_id: id,
+        post_id: idCheck.value,
         user_id: user.id,
-        reaction_type: parsed.data.reaction_type,
+        reaction_type: body.data.reaction_type,
       })
-      .select()
+      .select('id, post_id, reaction_type, created_at')
       .single();
 
     if (error) {
-      return NextResponse.json(
-        createErrorResponse('DATABASE_ERROR', error.message, requestId),
-        { status: 400 }
-      );
+      logServerError('posts:reactions:POST:insert', requestId, error);
+      if (error.code === '23503') {
+        return apiError('NOT_FOUND', 'Post not found.', requestId, 404, null, rl.headers);
+      }
+      return apiError('DATABASE_ERROR', 'Failed to add reaction.', requestId, 400, null, rl.headers);
     }
 
-    return NextResponse.json(createSuccessResponse({ action: 'added', reaction: created }, requestId), { status: 201 });
+    return apiCreated({ action: 'added', reaction: created }, requestId, rl.headers);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('posts:reactions:POST', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }

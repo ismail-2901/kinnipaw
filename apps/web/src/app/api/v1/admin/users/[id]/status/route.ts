@@ -1,67 +1,109 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { createSuccessResponse, createErrorResponse, updateUserStatusSchema } from '@kinnipaw/contracts';
+import { type NextRequest } from 'next/server';
+import { updateUserStatusSchema } from '@kinnipaw/contracts';
 import { sanitizeInput } from '@kinnipaw/utils';
 import { createClient } from '@/lib/supabase/server';
+import {
+  apiError,
+  apiOk,
+  CACHE_PRIVATE_NO_STORE,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseJsonBody,
+  parseUuidParam,
+} from '@/lib/api/http';
+import { requireStaffApi } from '@/lib/auth/guards';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
 
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
-    const { id } = await params;
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const auth = await requireStaffApi(supabase, requestId, ['admin', 'super_admin']);
+    if (!auth.ok) return auth.response;
 
-    if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required', requestId),
-        { status: 401 }
-      );
-    }
+    const rl = enforceRateLimit(
+      request,
+      'admin.users.status.patch',
+      RATE_LIMIT_PRESETS.mutation,
+      requestId,
+      auth.user.id
+    );
+    if (rl.response) return rl.response;
 
-    const json = await request.json();
-    const parsed = updateUserStatusSchema.safeParse(json);
+    const { id } = await params;
+    const idParam = parseUuidParam(id, 'user id', requestId);
+    if (!idParam.ok) return idParam.response;
 
-    if (!parsed.success) {
-      return NextResponse.json(
-        createErrorResponse('VALIDATION_ERROR', 'Invalid user status data', requestId, parsed.error.format()),
-        { status: 422 }
+    const parsed = await parseJsonBody(request, updateUserStatusSchema, requestId);
+    if (!parsed.ok) return parsed.response;
+
+    const sanitizedReason = sanitizeInput(parsed.data.reason);
+    if (sanitizedReason.length < 3) {
+      return apiError(
+        'VALIDATION_ERROR',
+        'A valid moderation reason of at least 3 characters is required.',
+        requestId,
+        422,
+        undefined,
+        rl.headers
       );
     }
 
     const { data: updatedProfile, error: updateError } = await supabase
       .from('profiles')
       .update({ account_status: parsed.data.account_status })
-      .eq('id', id)
-      .select()
-      .single();
+      .eq('id', idParam.value)
+      .select('id, username, display_name, city, area_label, account_status, created_at, updated_at')
+      .maybeSingle();
 
-    if (updateError || !updatedProfile) {
-      return NextResponse.json(
-        createErrorResponse('DATABASE_ERROR', updateError?.message || 'User not found', requestId),
-        { status: 400 }
+    if (updateError) {
+      logServerError('admin.users.status.patch', requestId, updateError);
+      return apiError(
+        'DATABASE_ERROR',
+        'Failed to update user status.',
+        requestId,
+        500,
+        undefined,
+        rl.headers
       );
     }
 
-    // Record in immutable audit_logs
-    await supabase.from('audit_logs').insert({
-      actor_id: user.id,
+    if (!updatedProfile) {
+      return apiError(
+        'NOT_FOUND',
+        'User profile not found.',
+        requestId,
+        404,
+        undefined,
+        rl.headers
+      );
+    }
+
+    const { error: auditError } = await supabase.from('audit_logs').insert({
+      actor_id: auth.user.id,
       action: `user.${parsed.data.account_status}`,
       subject_type: 'profile',
-      subject_id: id,
+      subject_id: idParam.value,
       payload: {
-        reason: sanitizeInput(parsed.data.reason),
+        reason: sanitizedReason,
       },
     });
 
-    return NextResponse.json(createSuccessResponse(updatedProfile, requestId));
+    if (auditError) {
+      logServerError('admin.users.status.audit', requestId, auditError);
+    }
+
+    return apiOk(updatedProfile, requestId, {
+      cacheControl: CACHE_PRIVATE_NO_STORE,
+      headers: rl.headers,
+    });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('admin.users.status.patch', requestId, err);
+    return apiError('INTERNAL_ERROR', 'An unexpected error occurred.', requestId, 500);
   }
 }

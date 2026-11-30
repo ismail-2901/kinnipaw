@@ -1,81 +1,138 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { createSuccessResponse, createErrorResponse, aiSimilarityCheckSchema } from '@kinnipaw/contracts';
+import { NextRequest } from 'next/server';
+import { aiSimilarityCheckSchema } from '@kinnipaw/contracts';
 import { createClient } from '@/lib/supabase/server';
 import { computeSimilarity } from '@/lib/ai/provider';
+import {
+  apiError,
+  apiOk,
+  CACHE_PRIVATE_NO_STORE,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseJsonBody,
+} from '@/lib/api/http';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
 
 export async function POST(request: NextRequest) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
-    if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required', requestId),
-        { status: 401 }
+    if (!user) {
+      return apiError('UNAUTHENTICATED', 'Authentication required.', requestId, 401);
+    }
+
+    const limitCheck = enforceRateLimit(
+      request,
+      'ai:similarity',
+      RATE_LIMIT_PRESETS.ai,
+      requestId,
+      user.id
+    );
+    if (limitCheck.response) return limitCheck.response;
+
+    const parsed = await parseJsonBody(request, aiSimilarityCheckSchema, requestId);
+    if (!parsed.ok) return parsed.response;
+
+    const { lost_post_id, candidate_post_id } = parsed.data;
+    if (lost_post_id === candidate_post_id) {
+      return apiError(
+        'VALIDATION_ERROR',
+        'Source and candidate report IDs must be different.',
+        requestId,
+        422,
+        undefined,
+        limitCheck.headers
       );
     }
 
-    const json = await request.json();
-    const parsed = aiSimilarityCheckSchema.safeParse(json);
-
-    if (!parsed.success) {
-      return NextResponse.json(
-        createErrorResponse('VALIDATION_ERROR', 'Invalid post IDs', requestId, parsed.error.format()),
-        { status: 422 }
-      );
-    }
-
-    // Fetch both posts
     const [{ data: lostPost }, { data: candidatePost }] = await Promise.all([
-      supabase.from('lost_found_posts').select('id, description, species_id').eq('id', parsed.data.lost_post_id).single(),
-      supabase.from('lost_found_posts').select('id, description, species_id').eq('id', parsed.data.candidate_post_id).single(),
+      supabase
+        .from('lost_found_posts')
+        .select('id, report_type, species_id, description, last_seen_area_label, incident_date')
+        .eq('id', lost_post_id)
+        .single(),
+      supabase
+        .from('lost_found_posts')
+        .select('id, report_type, species_id, description, last_seen_area_label, incident_date')
+        .eq('id', candidate_post_id)
+        .single(),
     ]);
 
     if (!lostPost || !candidatePost) {
-      return NextResponse.json(
-        createErrorResponse('NOT_FOUND', 'One or both posts could not be found', requestId),
-        { status: 404 }
+      return apiError('NOT_FOUND', 'One or both reports were not found.', requestId, 404);
+    }
+
+    const result = await computeSimilarity(lostPost, candidatePost);
+
+    if (!result.is_valid_pair) {
+      return apiError(
+        'VALIDATION_ERROR',
+        result.reasons[0] || 'Reports cannot be matched.',
+        requestId,
+        422,
+        result,
+        limitCheck.headers
       );
     }
 
-    const similarity = await computeSimilarity(lostPost.description, candidatePost.description);
-
-    // Create ai_job
-    const { data: job } = await supabase
+    const { data: job, error: jobErr } = await supabase
       .from('ai_jobs')
       .insert({
-        requested_by: user.id,
-        job_type: 'lost_found_match',
-        provider: 'kinnipaw-rules-engine',
-        model: 'similarity-v1',
+        job_type: 'lost_found_similarity',
         status: 'completed',
-        input_summary: `Similarity comparison between ${lostPost.id} and ${candidatePost.id}`,
-        tokens_used: 80,
-        completed_at: new Date().toISOString(),
+        requested_by: user.id,
+        input_payload: { lost_post_id, candidate_post_id },
+        output_payload: { score: result.score, breakdown: result.breakdown },
+        provider_name: 'kinnipaw-matcher-v2',
+        tokens_used: 0,
       })
-      .select()
+      .select('id')
       .single();
 
-    // Record candidate in ai_match_candidates
-    if (job) {
-      await supabase.from('ai_match_candidates').insert({
-        ai_job_id: job.id,
-        lost_post_id: lostPost.id,
-        candidate_post_id: candidatePost.id,
-        confidence_score: similarity.confidence_score,
-        reasoning_summary: similarity.reasoning,
-        candidate_status: 'pending_review',
-      });
+    if (jobErr) {
+      logServerError('ai/similarity:job', requestId, jobErr);
     }
 
-    return NextResponse.json(createSuccessResponse(similarity, requestId));
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
+    if (job) {
+      const { error: candErr } = await supabase.from('ai_match_candidates').insert({
+        ai_job_id: job.id,
+        source_post_id: lost_post_id,
+        candidate_post_id,
+        similarity_score: result.score,
+        reasoning: result.reasons.join('; '),
+        review_status: 'pending_human_review',
+      });
+      if (candErr) {
+        logServerError('ai/similarity:candidate', requestId, candErr);
+      }
+    }
+
+    return apiOk(
+      {
+        similarity_score: result.score,
+        reasoning: result.reasons.join('; '),
+        reasons: result.reasons,
+        breakdown: result.breakdown,
+        disclaimer: 'Advisory match suggestion only. Human confirmation is strictly required.',
+      },
+      requestId,
+      {
+        cacheControl: CACHE_PRIVATE_NO_STORE,
+        headers: limitCheck.headers,
+      }
+    );
+  } catch (err) {
+    logServerError('ai/similarity', requestId, err);
+    return apiError(
+      'INTERNAL_SERVER_ERROR',
+      'Unable to evaluate similarity right now.',
+      requestId,
+      500
     );
   }
 }

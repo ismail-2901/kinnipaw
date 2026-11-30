@@ -1,43 +1,70 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { createSuccessResponse, createErrorResponse } from '@kinnipaw/contracts';
+import { type NextRequest } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import {
+  apiError,
+  apiOk,
+  CACHE_PRIVATE_NO_STORE,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseLimitParam,
+} from '@/lib/api/http';
+import { requireStaffApi } from '@/lib/auth/guards';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
 
 export async function GET(request: NextRequest) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const auth = await requireStaffApi(supabase, requestId, ['admin', 'super_admin']);
+    if (!auth.ok) return auth.response;
 
-    if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required', requestId),
-        { status: 401 }
-      );
-    }
+    const rl = enforceRateLimit(
+      request,
+      'admin.audit-logs.get',
+      RATE_LIMIT_PRESETS.read,
+      requestId,
+      auth.user.id
+    );
+    if (rl.response) return rl.response;
 
     const { searchParams } = new URL(request.url);
-    const limit = Math.min(Number(searchParams.get('limit')) || 30, 50);
+    const limit = parseLimitParam(searchParams.get('limit'), 30, 50);
 
     const { data: logs, error } = await supabase
       .from('audit_logs')
       .select(`
-        *,
+        id,
+        actor_id,
+        action,
+        subject_type,
+        subject_id,
+        payload,
+        created_at,
         actor:profiles!actor_id(id, username, display_name)
       `)
       .order('created_at', { ascending: false })
       .limit(limit);
 
     if (error) {
-      return NextResponse.json(createSuccessResponse([], requestId));
+      logServerError('admin.audit-logs.get', requestId, error);
+      return apiError(
+        'DATABASE_ERROR',
+        'Failed to load audit logs.',
+        requestId,
+        500,
+        undefined,
+        rl.headers
+      );
     }
 
-    return NextResponse.json(createSuccessResponse(logs || [], requestId));
+    return apiOk(logs ?? [], requestId, {
+      cacheControl: CACHE_PRIVATE_NO_STORE,
+      headers: rl.headers,
+    });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('admin.audit-logs.get', requestId, err);
+    return apiError('INTERNAL_ERROR', 'An unexpected error occurred.', requestId, 500);
   }
 }

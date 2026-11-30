@@ -1,27 +1,74 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { createSuccessResponse, createErrorResponse, createRescueCaseSchema } from '@kinnipaw/contracts';
+import { type NextRequest } from 'next/server';
+import { createRescueCaseSchema } from '@kinnipaw/contracts';
 import { sanitizeInput } from '@kinnipaw/utils';
 import { createClient } from '@/lib/supabase/server';
+import {
+  CACHE_PRIVATE_NO_STORE,
+  apiCreated,
+  apiError,
+  apiOk,
+  createRequestId,
+  enforceRateLimit,
+  logServerError,
+  parseJsonBody,
+  parseLimitParam,
+} from '@/lib/api/http';
+import { RATE_LIMIT_PRESETS } from '@/lib/security/rate-limit';
+
+// Explicit safe columns: NEVER select PostGIS `location` (AGENTS.md §6 & §16)
+const SAFE_RESCUE_CASE_COLUMNS =
+  'id, reported_by, organization_id, species_id, description, location_area_label, case_status, urgency, is_wildlife, media_paths, created_at, updated_at';
+
+const VALID_CASE_STATUSES = new Set(['all', 'open', 'assigned', 'in_progress', 'resolved', 'closed']);
+const VALID_URGENCIES = new Set(['low', 'medium', 'high', 'critical']);
 
 export async function GET(request: NextRequest) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return apiError('UNAUTHENTICATED', 'Authentication required to view rescue cases.', requestId, 401);
+    }
+
+    const rl = enforceRateLimit(request, 'rescue:list', RATE_LIMIT_PRESETS.search, requestId, user.id);
+    if (rl.response) return rl.response;
+
     const { searchParams } = new URL(request.url);
-    const limit = Math.min(Number(searchParams.get('limit')) || 20, 50);
+    const limit = parseLimitParam(searchParams.get('limit'), 20, 50);
     const cursor = searchParams.get('cursor');
     const status = searchParams.get('status') || 'open';
     const urgency = searchParams.get('urgency');
 
-    const supabase = await createClient();
+    if (!VALID_CASE_STATUSES.has(status)) {
+      return apiError('VALIDATION_ERROR', 'Invalid rescue case status filter.', requestId, 400, null, rl.headers);
+    }
+
+    if (urgency && !VALID_URGENCIES.has(urgency)) {
+      return apiError('VALIDATION_ERROR', 'Invalid urgency filter.', requestId, 400, null, rl.headers);
+    }
+
+    if (cursor && Number.isNaN(Date.parse(cursor))) {
+      return apiError('VALIDATION_ERROR', 'Invalid cursor format.', requestId, 400, null, rl.headers);
+    }
 
     let query = supabase
       .from('rescue_cases')
       .select(`
-        *,
+        ${SAFE_RESCUE_CASE_COLUMNS},
         reporter:profiles!rescue_cases_reported_by_fkey(id, username, display_name, avatar_path),
         species:species(id, common_name, is_domestic),
-        assignments:rescue_assignments(id, assigned_to, assignment_status, assigned_to_profile:profiles!rescue_assignments_assigned_to_fkey(display_name))
+        assignments:rescue_assignments(
+          id,
+          assigned_to,
+          assignment_status,
+          assigned_to_profile:profiles!rescue_assignments_assigned_to_fkey(display_name)
+        )
       `)
       .order('created_at', { ascending: false })
       .limit(limit + 1);
@@ -41,86 +88,93 @@ export async function GET(request: NextRequest) {
     const { data: cases, error } = await query;
 
     if (error) {
-      return NextResponse.json(createSuccessResponse([], requestId, null));
+      logServerError('rescue:GET', requestId, error);
+      return apiError('DATABASE_ERROR', 'Failed to load rescue cases.', requestId, 500, null, rl.headers);
     }
 
-    const hasMore = (cases?.length || 0) > limit;
-    const items = hasMore ? cases!.slice(0, limit) : (cases || []);
+    const rows = cases ?? [];
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore && items.length > 0 ? items[items.length - 1].created_at : null;
 
-    return NextResponse.json(createSuccessResponse(items, requestId, nextCursor));
+    return apiOk(items, requestId, {
+      nextCursor,
+      cacheControl: CACHE_PRIVATE_NO_STORE,
+      headers: rl.headers,
+    });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('rescue:GET', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }
 
 export async function POST(request: NextRequest) {
-  const requestId = crypto.randomUUID();
+  const requestId = createRequestId();
 
   try {
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json(
-        createErrorResponse('UNAUTHORIZED', 'Authentication required to report rescue cases', requestId),
-        { status: 401 }
-      );
+      return apiError('UNAUTHENTICATED', 'Authentication required to report rescue cases.', requestId, 401);
     }
 
-    const json = await request.json();
-    const parsed = createRescueCaseSchema.safeParse(json);
+    const rl = enforceRateLimit(request, 'rescue:create', RATE_LIMIT_PRESETS.mutation, requestId, user.id);
+    if (rl.response) return rl.response;
 
-    if (!parsed.success) {
-      return NextResponse.json(
-        createErrorResponse('VALIDATION_ERROR', 'Invalid rescue case data', requestId, parsed.error.format()),
-        { status: 422 }
-      );
-    }
+    const body = await parseJsonBody(request, createRescueCaseSchema, requestId);
+    if (!body.ok) return body.response;
 
     // Check species domestic status per AGENTS.md §14 (Species & Jurisdiction Safety)
-    const { data: speciesRecord } = await supabase
+    const { data: speciesRecord, error: speciesError } = await supabase
       .from('species')
-      .select('is_domestic, common_name')
-      .eq('id', parsed.data.species_id)
-      .single();
+      .select('id, is_domestic, common_name')
+      .eq('id', body.data.species_id)
+      .maybeSingle();
 
-    const isWildlife = speciesRecord ? speciesRecord.is_domestic === false : parsed.data.is_wildlife;
+    if (speciesError) {
+      logServerError('rescue:POST:species', requestId, speciesError);
+      return apiError('DATABASE_ERROR', 'Failed to verify species classification.', requestId, 500, null, rl.headers);
+    }
+
+    if (!speciesRecord) {
+      return apiError('NOT_FOUND', 'Species record not found.', requestId, 404, null, rl.headers);
+    }
+
+    // Fail-safe wildlife classification: non-domestic species or reporter wildlife flag triggers Wildlife Act 2026 protocol
+    const isWildlife = speciesRecord.is_domestic !== true || body.data.is_wildlife;
 
     const casePayload = {
       reported_by: user.id,
-      species_id: parsed.data.species_id,
-      description: sanitizeInput(parsed.data.description),
-      location_area_label: sanitizeInput(parsed.data.location_area_label),
-      urgency: parsed.data.urgency,
+      species_id: body.data.species_id,
+      description: sanitizeInput(body.data.description),
+      location_area_label: sanitizeInput(body.data.location_area_label),
+      urgency: body.data.urgency,
       case_status: 'open' as const,
       is_wildlife: isWildlife,
-      media_paths: parsed.data.media_paths || [],
+      media_paths: body.data.media_paths ?? [],
     };
 
     const { data: rescueCase, error } = await supabase
       .from('rescue_cases')
       .insert(casePayload)
       .select(`
-        *,
-        reporter:profiles(id, username, display_name),
+        ${SAFE_RESCUE_CASE_COLUMNS},
+        reporter:profiles!rescue_cases_reported_by_fkey(id, username, display_name),
         species:species(common_name)
       `)
       .single();
 
     if (error) {
-      return NextResponse.json(
-        createErrorResponse('DATABASE_ERROR', error.message, requestId),
-        { status: 400 }
-      );
+      logServerError('rescue:POST', requestId, error);
+      return apiError('DATABASE_ERROR', 'Failed to create rescue case.', requestId, 400, null, rl.headers);
     }
 
-    // Record initial status in rescue_status_events
-    await supabase.from('rescue_status_events').insert({
+    // Record initial status event
+    const { error: eventError } = await supabase.from('rescue_status_events').insert({
       rescue_case_id: rescueCase.id,
       from_status: null,
       to_status: 'open',
@@ -130,12 +184,13 @@ export async function POST(request: NextRequest) {
         : 'Case opened by reporter.',
     });
 
-    return NextResponse.json(createSuccessResponse(rescueCase, requestId), { status: 201 });
+    if (eventError) {
+      logServerError('rescue:POST:event', requestId, eventError);
+    }
+
+    return apiCreated(rescueCase, requestId, rl.headers);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Unknown server error';
-    return NextResponse.json(
-      createErrorResponse('INTERNAL_SERVER_ERROR', msg, requestId),
-      { status: 500 }
-    );
+    logServerError('rescue:POST', requestId, err);
+    return apiError('INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.', requestId, 500);
   }
 }

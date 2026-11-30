@@ -2,72 +2,177 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { GlassAlert, GlassBadge, GlassButton } from '@/components/ui/liquid';
+import { AlertTriangleIcon, CheckCircleIcon, XIcon } from '@/components/ui/icons';
+
+type ModerationAction = 'none' | 'delete_content' | 'suspend_user';
+type ReportDecisionStatus = 'resolved' | 'dismissed';
 
 interface ReportActionButtonsProps {
   reportId: string;
+  canDeleteContent?: boolean;
+  canSuspendUser?: boolean;
 }
 
-export function ReportActionButtons({ reportId }: ReportActionButtonsProps) {
-  const router = useRouter();
-  const [loading, setLoading] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+interface ApiEnvelope {
+  data?: unknown;
+  error?: { code?: string; message?: string };
+}
 
-  const handleAction = async (status: 'resolved' | 'dismissed') => {
+export function ReportActionButtons({
+  reportId,
+  canDeleteContent = true,
+  canSuspendUser = true,
+}: ReportActionButtonsProps) {
+  const router = useRouter();
+  const [selectedAction, setSelectedAction] = useState<ModerationAction>('none');
+  const [notes, setNotes] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [completedLabel, setCompletedLabel] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastAttemptStatus, setLastAttemptStatus] = useState<ReportDecisionStatus | null>(null);
+
+  const handleAction = async (status: ReportDecisionStatus) => {
     setLoading(true);
-    setFeedback(null);
+    setErrorMsg(null);
+    setLastAttemptStatus(status);
+
+    const actionToSend: ModerationAction = status === 'dismissed' ? 'none' : selectedAction;
+    const notesToSend =
+      notes.trim() || `Marked as ${status} via Admin Moderation Queue`;
 
     try {
-      const res = await fetch(`/api/v1/admin/reports/${reportId}`, {
+      const res = await fetch(`/api/v1/admin/reports/${encodeURIComponent(reportId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           report_status: status,
-          resolution_notes: `Marked as ${status} via Admin Moderation Queue`,
+          action: actionToSend,
+          notes: notesToSend,
         }),
       });
 
-      if (!res.ok) {
-        const json = await res.json();
-        setFeedback(json.error?.message || 'Action failed');
-      } else {
-        setFeedback(status === 'resolved' ? '✓ Resolved' : '✓ Dismissed');
-        router.refresh();
+      let json: ApiEnvelope | null = null;
+      try {
+        json = (await res.json()) as ApiEnvelope;
+      } catch {
+        json = null;
       }
+
+      if (!res.ok) {
+        setErrorMsg(json?.error?.message || 'Moderation action failed. Please retry.');
+        return;
+      }
+
+      setCompletedLabel(status === 'resolved' ? 'Resolved' : 'Dismissed');
+      router.refresh();
     } catch {
-      setFeedback('Network error');
+      setErrorMsg('Network error while contacting moderation API.');
     } finally {
       setLoading(false);
     }
   };
 
+  if (completedLabel) {
+    return (
+      <div className="flex items-center justify-end">
+        <GlassBadge tone="emerald" icon={<CheckCircleIcon size={13} />}>
+          {completedLabel}
+        </GlassBadge>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex items-center gap-2">
-      {feedback ? (
-        <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-          {feedback}
-        </span>
-      ) : (
-        <>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => handleAction('resolved')}
-            className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 transition disabled:opacity-50"
-            aria-label="Mark report resolved"
-          >
-            {loading ? '...' : 'Resolve'}
-          </button>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => handleAction('dismissed')}
-            className="rounded-lg border border-gray-300 px-3.5 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50 transition disabled:opacity-50"
-            aria-label="Dismiss report"
-          >
-            {loading ? '...' : 'Dismiss'}
-          </button>
-        </>
+    <div className="space-y-2.5 rounded-2xl liquid-glass-subtle p-3.5">
+      <div>
+        <label
+          htmlFor={`mod-action-${reportId}`}
+          className="block text-[10px] font-bold uppercase tracking-wider text-[#36453E] mb-1"
+        >
+          Enforcement Action
+        </label>
+        <select
+          id={`mod-action-${reportId}`}
+          value={selectedAction}
+          onChange={(e) => setSelectedAction(e.target.value as ModerationAction)}
+          disabled={loading}
+          className="liquid-input py-1.5 text-xs"
+        >
+          <option value="none">No content/account enforcement (status only)</option>
+          <option value="delete_content" disabled={!canDeleteContent}>
+            Hide / unpublish reported content{!canDeleteContent ? ' (N/A for target)' : ''}
+          </option>
+          <option value="suspend_user" disabled={!canSuspendUser}>
+            Suspend reported user account{!canSuspendUser ? ' (N/A for target)' : ''}
+          </option>
+        </select>
+      </div>
+
+      <div>
+        <label
+          htmlFor={`mod-notes-${reportId}`}
+          className="block text-[10px] font-bold uppercase tracking-wider text-[#36453E] mb-1"
+        >
+          Audit Notes (Optional)
+        </label>
+        <input
+          id={`mod-notes-${reportId}`}
+          type="text"
+          maxLength={1000}
+          placeholder="Document moderation rationale..."
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          disabled={loading}
+          className="liquid-input py-1.5 text-xs"
+        />
+      </div>
+
+      {errorMsg && (
+        <GlassAlert tone="danger" icon={<AlertTriangleIcon size={14} />} className="p-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="break-words">{errorMsg}</span>
+            {lastAttemptStatus && (
+              <GlassButton
+                type="button"
+                variant="glass"
+                size="sm"
+                disabled={loading}
+                onClick={() => handleAction(lastAttemptStatus)}
+              >
+                Retry
+              </GlassButton>
+            )}
+          </div>
+        </GlassAlert>
       )}
+
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <GlassButton
+          type="button"
+          variant={selectedAction === 'none' ? 'primary' : 'danger'}
+          size="sm"
+          disabled={loading}
+          onClick={() => handleAction('resolved')}
+          aria-label="Mark report resolved"
+          className="flex-1"
+        >
+          <CheckCircleIcon size={14} />
+          <span>{loading ? 'Saving...' : 'Resolve'}</span>
+        </GlassButton>
+        <GlassButton
+          type="button"
+          variant="glass"
+          size="sm"
+          disabled={loading}
+          onClick={() => handleAction('dismissed')}
+          aria-label="Dismiss report"
+          className="flex-1"
+        >
+          <XIcon size={14} />
+          <span>{loading ? '...' : 'Dismiss'}</span>
+        </GlassButton>
+      </div>
     </div>
   );
 }
