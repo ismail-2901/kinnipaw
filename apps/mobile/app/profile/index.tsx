@@ -10,23 +10,26 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
+import { ANIMAL_PROFILE_SELECT, PROFILE_SELECT } from '../../lib/profile-query';
+import { getNewAnimalPath } from '../../lib/navigation';
+import { MobileLoadError } from '../../components/MobileLoadError';
 
 interface ProfileData {
   id: string;
   display_name: string;
   username: string;
-  bio: string;
-  city: string;
-  district: string;
+  bio: string | null;
+  city: string | null;
+  area_label: string | null;
 }
 
 interface PetItem {
   id: string;
   name: string;
   species: { common_name: string } | null;
-  breed: string;
-  gender: string;
-  birth_date: string;
+  breed: { name: string } | null;
+  sex: string | null;
+  date_of_birth: string | null;
 }
 
 export default function MobileProfileScreen() {
@@ -34,50 +37,79 @@ export default function MobileProfileScreen() {
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [pets, setPets] = useState<PetItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   useEffect(() => {
+    let mounted = true;
+
     async function loadUserData() {
       setLoading(true);
-      const { data: { user } } = await supabase.auth.getUser();
+      setError(null);
+      setNeedsSignIn(false);
+      try {
+        const { data: { user }, error: authError } = await supabase.auth.getUser();
+        if (authError) throw authError;
+        if (!user) {
+          if (mounted) {
+            setNeedsSignIn(true);
+            setError('Sign in to view your profile and animals.');
+          }
+          return;
+        }
 
-      if (user) {
-        // Fetch profile
-        const { data: prof } = await supabase
+        const { data: prof, error: profileError } = await supabase
           .from('profiles')
-          .select('id, display_name, username, bio, city, district')
+          .select(PROFILE_SELECT)
           .eq('id', user.id)
           .single();
+        if (profileError) throw profileError;
 
-        if (prof) setProfile(prof);
-
-        // Fetch user's registered pets
-        const { data: petData } = await supabase
+        const { data: petData, error: animalsError } = await supabase
           .from('animals')
-          .select(`
-            id,
-            name,
-            breed,
-            gender,
-            birth_date,
-            species:species(common_name)
-          `)
+          .select(ANIMAL_PROFILE_SELECT)
           .eq('owner_id', user.id);
+        if (animalsError) throw animalsError;
 
+        if (!mounted) return;
+        setProfile(prof);
         const formatted = (petData || []).map((p: any) => ({
           ...p,
           species: Array.isArray(p.species) ? p.species[0] : p.species,
+          breed: Array.isArray(p.breed) ? p.breed[0] : p.breed,
         }));
-
         setPets(formatted);
+      } catch {
+        if (mounted) setError('We could not load your profile. Check your connection and try again.');
+      } finally {
+        if (mounted) setLoading(false);
       }
-      setLoading(false);
     }
-    loadUserData();
-  }, []);
+    void loadUserData();
+    return () => {
+      mounted = false;
+    };
+  }, [retryKey]);
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    router.replace('/(auth)/login');
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      const { error: signOutFailure } = await supabase.auth.signOut();
+      if (signOutFailure) {
+        setSignOutError('We could not sign you out. Check your connection and try again.');
+        return;
+      }
+      router.replace('/(auth)/login');
+    } catch {
+      setSignOutError('We could not sign you out. Check your connection and try again.');
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   if (loading) {
@@ -85,6 +117,16 @@ export default function MobileProfileScreen() {
       <View style={styles.center}>
         <ActivityIndicator size="large" color="#245B45" />
       </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <MobileLoadError
+        message={error}
+        actionLabel={needsSignIn ? 'Sign in' : 'Try again'}
+        onRetry={() => needsSignIn ? router.push('/(auth)/login') : setRetryKey((value) => value + 1)}
+      />
     );
   }
 
@@ -100,7 +142,7 @@ export default function MobileProfileScreen() {
         </Text>
         <Text style={styles.username}>@{profile?.username || 'guardian'}</Text>
         <Text style={styles.location}>
-          📍 {profile?.city ? `${profile.city}, ` : ''}{profile?.district || 'Bangladesh'}
+          📍 {profile?.city ? `${profile.city}, ` : ''}{profile?.area_label || 'Bangladesh'}
         </Text>
         {profile?.bio && <Text style={styles.bio}>{profile.bio}</Text>}
       </View>
@@ -111,9 +153,10 @@ export default function MobileProfileScreen() {
           <Text style={styles.sectionTitle}>My Animals ({pets.length})</Text>
           <TouchableOpacity
             style={styles.addButton}
-            onPress={() => router.push('/(tabs)/feed')}
+            onPress={() => router.push(getNewAnimalPath())}
+            accessibilityRole="button"
           >
-            <Text style={styles.addButtonText}>+ Register Pet</Text>
+            <Text style={styles.addButtonText}>+ Register Animal</Text>
           </TouchableOpacity>
         </View>
 
@@ -143,7 +186,7 @@ export default function MobileProfileScreen() {
                 <View style={styles.petInfo}>
                   <Text style={styles.petName}>{item.name}</Text>
                   <Text style={styles.petMeta}>
-                    {item.species?.common_name || 'Animal'} • {item.breed || 'Mixed'}
+                    {item.species?.common_name || 'Animal'} • {item.breed?.name || 'Mixed'}
                   </Text>
                 </View>
                 <Text style={styles.arrowText}>→</Text>
@@ -155,6 +198,7 @@ export default function MobileProfileScreen() {
 
       {/* Account Settings / Actions */}
       <View style={styles.section}>
+        {signOutError && <Text accessibilityRole="alert" style={styles.signOutError}>{signOutError}</Text>}
         <TouchableOpacity
           style={styles.actionButton}
           onPress={() => router.push('/care-assistant')}
@@ -166,10 +210,11 @@ export default function MobileProfileScreen() {
         <TouchableOpacity
           style={styles.signOutButton}
           onPress={handleSignOut}
+          disabled={signingOut}
           accessibilityRole="button"
           accessibilityLabel="Sign out of account"
         >
-          <Text style={styles.signOutText}>Sign Out</Text>
+          {signingOut ? <ActivityIndicator color="#991B1B" /> : <Text style={styles.signOutText}>Sign Out</Text>}
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -334,6 +379,15 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 14,
     alignItems: 'center',
+  },
+  signOutError: {
+    color: '#991B1B',
+    backgroundColor: '#FEE2E2',
+    borderRadius: 8,
+    padding: 10,
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 10,
   },
   signOutText: {
     color: '#991B1B',

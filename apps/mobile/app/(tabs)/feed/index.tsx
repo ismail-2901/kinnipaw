@@ -1,26 +1,37 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, FlatList, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { supabase } from '../../../lib/supabase';
+import { MobileLoadError } from '../../../components/MobileLoadError';
 
 export default function MobileFeedScreen() {
   const [posts, setPosts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     async function loadFeed() {
-      const { data } = await supabase
-        .from('posts')
-        .select('*, author:profiles(display_name, username)')
-        .eq('is_published', true)
-        .eq('visibility', 'public')
-        .order('created_at', { ascending: false })
-        .limit(20);
+      setLoading(true);
+      setError(null);
+      try {
+        const { data, error: queryError } = await supabase
+          .from('posts')
+          .select('*, author:profiles(display_name, username)')
+          .eq('is_published', true)
+          .eq('visibility', 'public')
+          .order('created_at', { ascending: false })
+          .limit(20);
 
-      setPosts(data || []);
-      setLoading(false);
+        if (queryError) throw queryError;
+        setPosts(data || []);
+      } catch {
+        setError('We could not load community posts. Check your connection and try again.');
+      } finally {
+        setLoading(false);
+      }
     }
     loadFeed();
-  }, []);
+  }, [retryKey]);
 
   if (loading) {
     return (
@@ -28,6 +39,10 @@ export default function MobileFeedScreen() {
         <ActivityIndicator size="large" color="#245B45" />
       </View>
     );
+  }
+
+  if (error) {
+    return <MobileLoadError message={error} onRetry={() => setRetryKey((value) => value + 1)} />;
   }
 
   return (

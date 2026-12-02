@@ -186,3 +186,19 @@ This register records all architectural, product, governance, and operational de
 - Google Play Console: $25 one-time fee
 - Device testing hardware allocation.  
 **Notes:** Required prior to M9 mobile store submission.
+
+---
+
+## D-19: Current milestone authority for mobile bug fixes
+**Status:** RESOLVED - owner decision 2026-12-03
+**Raised:** 2026-12-03
+**Competing records:** `DOCUMENTATION_AUDIT.md` says M0 remains PARTIAL and requires owner approval; `M0_READINESS_REPORT.md` says M0 passed with owner approval; `START_HERE.md` says no app code exists; `TASKS.md`, `RELEASE_NOTES_M10.md`, `FINAL_DELIVERY_REPORT.md`, and the current repository show M1-M10 work completed and application code present.
+**Owner decision:** Owner confirmed to proceed with the requested one-by-one mobile audit and fixes under the M0/M10 approvals recorded in the readiness and release reports. This is post-M10 maintenance; `DOCUMENTATION_AUDIT.md` and `START_HERE.md` remain stale and must not be used to block the authorized maintenance task. The preserved `docs/source/` archive remains unchanged.
+**Impact:** Mobile application audit and fixes may proceed. Record verified bugs, tests and fixes in task traceability.
+
+## D-20: Phone API Host for Local Mobile Verification
+**Status:** RESOLVED FOR CURRENT DEVELOPMENT NETWORK
+**Raised:** 2026-12-03
+**Resolution:** At the owner's direction, the ignored local `apps/mobile/.env` now points the Next.js API and local Supabase clients to the development computer's detected LAN host. The address stays out of tracked files and must be refreshed if the LAN address changes.
+**Context:** Physical phones treat `localhost` as the phone itself, so both API and Supabase URLs need a phone-reachable host.
+**Impact:** Host selection is resolved for this workstation. End-to-end checks remain pending until the local Next.js and Supabase services are running and reachable from the phone.

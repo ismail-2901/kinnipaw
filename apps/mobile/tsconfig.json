@@ -1,10 +1,12 @@
 {
   "extends": "@kinnipaw/tsconfig/react-native.json",
   "compilerOptions": {
-    "baseUrl": ".",
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@kinnipaw/database-types": [
+        "../../packages/database-types/src/index.ts"
       ]
     }
   },

@@ -11,19 +11,29 @@ export default function MobileLoginScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleLogin = async () => {
+    if (loading) return;
+    if (!email.trim() || !password) {
+      setErrorMsg('Enter your email address and password.');
+      return;
+    }
+
     setLoading(true);
     setErrorMsg(null);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    if (error) {
-      setErrorMsg(error.message);
+      if (error) {
+        setErrorMsg(error.message);
+      } else {
+        router.replace('/');
+      }
+    } catch {
+      setErrorMsg('Unable to sign in right now. Check your connection and try again.');
+    } finally {
       setLoading(false);
-    } else {
-      router.replace('/');
     }
   };
 
@@ -33,7 +43,7 @@ export default function MobileLoginScreen() {
         <Text style={styles.title}>KINNIPAW</Text>
         <Text style={styles.subtitle}>Sign in to your guardian account</Text>
 
-        {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
+        {errorMsg && <Text accessibilityRole="alert" style={styles.errorText}>{errorMsg}</Text>}
 
         <View style={styles.inputGroup}>
           <Text style={styles.label}>Email Address</Text>
@@ -44,6 +54,7 @@ export default function MobileLoginScreen() {
             placeholder="guardian@example.com"
             value={email}
             onChangeText={setEmail}
+          accessibilityLabel="Email address"
           />
         </View>
 
@@ -55,6 +66,7 @@ export default function MobileLoginScreen() {
             placeholder="••••••••"
             value={password}
             onChangeText={setPassword}
+          accessibilityLabel="Password"
           />
         </View>
 
@@ -62,6 +74,7 @@ export default function MobileLoginScreen() {
           style={[styles.button, loading && styles.buttonDisabled]}
           onPress={handleLogin}
           disabled={loading}
+          accessibilityRole="button"
         >
           {loading ? (
             <ActivityIndicator color="#FFFFFF" />

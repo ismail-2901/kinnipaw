@@ -1,36 +1,49 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, FlatList, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { useRouter } from 'expo-router';
 import { supabase } from '../../../lib/supabase';
+import { getLostFoundDetailPath } from '../../../lib/navigation';
+import { MobileLoadError } from '../../../components/MobileLoadError';
 
 export default function MobileLostFoundScreen() {
+  const router = useRouter();
   const [posts, setPosts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [reportType, setReportType] = useState<'lost' | 'found'>('lost');
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     async function loadPosts() {
       setLoading(true);
-      const { data } = await supabase
-        .from('lost_found_posts')
-        .select(`
-          id,
-          report_type,
-          description,
-          last_seen_area_label,
-          incident_date,
-          status,
-          species:species(common_name),
-          animal:animals(name)
-        `)
-        .eq('report_type', reportType)
-        .eq('status', 'active')
-        .order('created_at', { ascending: false });
+      setError(null);
+      try {
+        const { data, error: queryError } = await supabase
+          .from('lost_found_posts')
+          .select(`
+            id,
+            report_type,
+            description,
+            last_seen_area_label,
+            incident_date,
+            status,
+            species:species(common_name),
+            animal:animals(name)
+          `)
+          .eq('report_type', reportType)
+          .eq('status', 'active')
+          .order('created_at', { ascending: false });
 
-      setPosts(data || []);
-      setLoading(false);
+        if (queryError) throw queryError;
+        setPosts(data || []);
+      } catch {
+        setError('We could not load lost and found reports. Check your connection and try again.');
+      } finally {
+        setLoading(false);
+      }
     }
     loadPosts();
-  }, [reportType]);
+  }, [reportType, retryKey]);
 
   return (
     <View style={styles.container}>
@@ -40,18 +53,22 @@ export default function MobileLostFoundScreen() {
       </View>
 
       {/* Toggle */}
-      <View style={styles.toggleRow}>
+      <View style={styles.toggleRow} accessibilityRole="radiogroup">
         <TouchableOpacity
           onPress={() => setReportType('lost')}
           style={[styles.toggleBtn, reportType === 'lost' && styles.activeLostBtn]}
+          accessibilityRole="radio"
+          accessibilityState={{ selected: reportType === 'lost' }}
         >
           <Text style={[styles.toggleText, reportType === 'lost' && styles.activeToggleText]}>
-            Lost Pets
+            Lost Animals
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
           onPress={() => setReportType('found')}
           style={[styles.toggleBtn, reportType === 'found' && styles.activeFoundBtn]}
+          accessibilityRole="radio"
+          accessibilityState={{ selected: reportType === 'found' }}
         >
           <Text style={[styles.toggleText, reportType === 'found' && styles.activeToggleText]}>
             Found Animals
@@ -63,6 +80,8 @@ export default function MobileLostFoundScreen() {
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#245B45" />
         </View>
+      ) : error ? (
+        <MobileLoadError message={error} onRetry={() => setRetryKey((value) => value + 1)} />
       ) : (
         <FlatList
           data={posts}
@@ -113,7 +132,12 @@ export default function MobileLostFoundScreen() {
                 <Text style={styles.dateText}>
                   Date: {new Date(item.incident_date).toLocaleDateString()}
                 </Text>
-                <TouchableOpacity style={styles.actionBtn}>
+                <TouchableOpacity
+                  style={styles.actionBtn}
+                  onPress={() => router.push(getLostFoundDetailPath(item.id))}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${item.report_type} animal report details`}
+                >
                   <Text style={styles.actionBtnText}>View Details</Text>
                 </TouchableOpacity>
               </View>

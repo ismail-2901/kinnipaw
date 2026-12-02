@@ -11,6 +11,7 @@ This document establishes comprehensive, end-to-end requirement traceability acr
 ## Status Legend
 - `NOT_STARTED`: The requirement or task is defined and prioritized but work has not commenced.
 - `IN_PROGRESS`: Active implementation, documentation, or verification is currently underway.
+- `IN_REVIEW`: Static checks pass, but required device or integration evidence remains.
 - `DONE`: Implementation, tests, authorization checks, and acceptance criteria have been verified.
 - `DEFERRED`: Intentionally postponed to a subsequent milestone with recorded approval.
 - `CONFLICTING`: Requirement exhibits dual-source contradictions requiring owner determination.
@@ -74,19 +75,19 @@ This table maps each requirement work package from the HTML Foundation roadmap (
 | POS-050 | Professional & rescue org verification review | PB-079, PB-080 | DONE |
 | POS-051 | Audit log viewer & security event history | PB-082 | DONE |
 | POS-052 | AI provider abstraction & failover layer | PB-085 | DONE |
-| POS-053 | Educational pet care companion (non-diagnostic) | PB-086 | DONE |
+| POS-053 | Educational animal care companion (non-diagnostic) | PB-086 | IN_REVIEW |
 | POS-054 | AI adoption compatibility suggestions & copy | PB-087, PB-089 | DONE |
 | POS-055 | AI lost/found visual similarity ranking | PB-088 | DONE |
 | POS-056 | AI content moderation risk scoring & triage | PB-090 | DONE |
 | POS-057 | AI cost controls, token limits & fallbacks | PB-091, PB-092, PB-093 | DONE |
-| POS-058 | Native mobile feature parity (profiles, feed, adoption, rescue) | PB-095, PB-096, PB-097, PB-098, PB-099, PB-100 | DONE |
-| POS-059 | Mobile universal & deep linking integration | PB-102 | DONE |
-| POS-060 | Native mobile push notifications (APNs / FCM) | PB-101 | DONE |
+| POS-058 | Native mobile feature parity (profiles, feed, adoption, rescue) | PB-095, PB-096, PB-097, PB-098, PB-099, PB-100 | IN_REVIEW |
+| POS-059 | Mobile universal & deep linking integration | PB-102 | IN_REVIEW |
+| POS-060 | Native mobile push notifications (APNs / FCM) | PB-101 | IN_REVIEW |
 | POS-061 | Native device permissions (camera, photos, location) | PB-103 | DONE |
-| POS-062 | Store assets, bundle config & app metadata | PB-104, PB-105, PB-106 | DONE |
+| POS-062 | Store assets, bundle config & app metadata | PB-104, PB-105, PB-106 | IN_REVIEW |
 | POS-063 | Comprehensive security audit (RLS, API, headers) | PB-110, PB-111 | DONE |
 | POS-064 | Performance audit, CDN & image optimization | PB-113, PB-114 | DONE |
-| POS-065 | Accessibility audit (WCAG AA) & responsive checks | PB-106, PB-112 | DONE |
+| POS-065 | Accessibility audit (WCAG AA) & responsive checks | PB-106, PB-112 | IN_REVIEW |
 | POS-066 | Backup, restore & disaster recovery rehearsal | PB-118 | DONE |
 | POS-067 | Private beta execution & feedback loop | PB-119 | DONE |
 | POS-068 | Production rollout, observability & public launch | PB-115, PB-116, PB-117, PB-120 | DONE |
@@ -203,6 +204,7 @@ This table audits every documentation artifact required by the HTML Foundation o
 | `docs/roadmap/TASKS.md` | ZIP / HTML §16 | DONE (canonical) | Canonical PB-001 through PB-120 execution inventory |
 | `docs/roadmap/DOCUMENTATION_AUDIT.md` | HTML §14 / ZIP | DONE | Formal completeness and consistency audit gate |
 | `docs/roadmap/M0_READINESS_REPORT.md` | HTML §14 / ZIP | DONE (created M0) | Milestone M0 formal exit assessment report |
+| `docs/roadmap/PHONE_AUDIT_2026-12-03.md` | Post-M10 phone maintenance | IN_REVIEW | Static findings, fixes, verification evidence, and remaining device/API-host checks |
 | `docs/testing/TEST_STRATEGY.md` | HTML §12.2, §14 | DONE (created M0) | Testing levels, coverage targets, and test runner spec |
 | `docs/TOOLING.md` | HTML §19 | DONE (created M0) | Recommended agent skill tooling and security gates |
 | `AGENTS.md` | HTML §15 / ZIP | DONE (reconciled) | Root permanent engineering instructions |
@@ -223,3 +225,13 @@ This log documents the 9 substantive technical and architectural conflicts ident
 | **C-7** | RBAC Architecture | 3-table normalized schema (`roles`, `permissions`, `role_permissions`). | Single `user_roles` junction table with role enum / CHECK constraints. | Pragmatic Supabase RBAC using `user_roles` combined with application/RLS-level resource ownership and organization membership checks. | ADR-006 |
 | **C-8** | Community Groups Scope | Explicitly scoped with `groups`, `group_members`, and `group_posts` tables. | Groups omitted from initial 43-table inventory; feed-first architecture. | Preserved groups in canonical product architecture; group tables scoped for Milestone 3 implementation without compromising the 43-table baseline. | ADR-017 |
 | **C-9** | Monorepo Package Structure | `contracts/`, `config/`, `design-tokens/`, `domain/`, `utils/`. | `contracts/`, `api-client/`, `database-types/`, `design-tokens/`, `eslint-config/`, `tsconfig/`. | Harmonized layout combining `@kinnipaw/contracts`, `@kinnipaw/design-tokens`, `@kinnipaw/database-types`, and unified lint/tsconfig packages. | ADR-021 |
+
+## Section 5: Post-M10 Phone Audit (2026-12-03)
+
+| Finding | Requirement / Task | Status | Evidence |
+|---------|--------------------|--------|----------|
+| Expo SDK/module alignment, web dependencies, and required Expo image assets | POS-010, POS-058, POS-062; PB-012, PB-104, PB-105 | IN_REVIEW | `PHONE_AUDIT_2026-12-03.md`; Expo compatibility check and Android/iOS/web exports pass |
+| Schema-correct native profile, adoption, lost/found, rescue, provider, and device-token flows | POS-016, POS-018, POS-034, POS-038, POS-043, POS-044, POS-058; PB-095, PB-097–PB-101 | IN_REVIEW | Query helpers and mobile error/retry states; see audit report |
+| Native route actions and backend-backed care assistant | POS-053, POS-058; PB-086, PB-095, PB-098, PB-100 | IN_REVIEW | Functional route destinations and shared API calls; physical API host/device checks remain |
+| Responsive menu overlay and single-choice accessibility | POS-065; PB-106 | IN_REVIEW | Route semantics and radio selected state added; physical viewport interaction remains |
+| Phone-reachable API base URL for local use | POS-014, POS-058; PB-022, PB-086, PB-095, PB-100 | OPEN | `EXPO_PUBLIC_API_URL` is not present in the current Expo environment; see OQ-023 |

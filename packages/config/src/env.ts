@@ -10,6 +10,7 @@ export const webEnvSchema = z.object({
 export const mobileEnvSchema = z.object({
   EXPO_PUBLIC_SUPABASE_URL: z.string().url('EXPO_PUBLIC_SUPABASE_URL must be a valid URL'),
   EXPO_PUBLIC_SUPABASE_ANON_KEY: z.string().min(1, 'EXPO_PUBLIC_SUPABASE_ANON_KEY is required'),
+  EXPO_PUBLIC_API_URL: z.string().url('EXPO_PUBLIC_API_URL must be a valid URL').optional(),
 });
 
 export type WebEnv = z.infer<typeof webEnvSchema>;

@@ -9,67 +9,91 @@ import {
   ScrollView,
 } from 'react-native';
 import { supabase } from '../../../lib/supabase';
+import {
+  PROVIDER_TYPES,
+  type ProviderType,
+  type ProviderTypeFilter,
+} from '../../../lib/providers-query';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { getAppointmentRequestPath } from '../../../lib/navigation';
+import { MobileLoadError } from '../../../components/MobileLoadError';
 
 interface ProviderItem {
   id: string;
-  business_name: string;
-  provider_type: string;
-  description: string;
-  rating_average: number;
-  rating_count: number;
-  is_verified: boolean;
-  district: string;
-  thana: string;
+  public_name: string;
+  provider_type: ProviderType;
+  description: string | null;
+  verification_status: string;
+  public_address: string | null;
 }
 
 export default function MobileProvidersScreen() {
+  const router = useRouter();
+  const { type } = useLocalSearchParams<{ type?: string }>();
   const [providers, setProviders] = useState<ProviderItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [typeFilter, setTypeFilter] = useState<ProviderTypeFilter>(() =>
+    PROVIDER_TYPES.includes(type as ProviderTypeFilter) ? type as ProviderTypeFilter : 'all'
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
+
+  useEffect(() => {
+    if (PROVIDER_TYPES.includes(type as ProviderTypeFilter)) {
+      setTypeFilter(type as ProviderTypeFilter);
+    }
+  }, [type]);
 
   useEffect(() => {
     async function loadProviders() {
       setLoading(true);
-      let query = supabase
-        .from('provider_profiles')
-        .select(`
-          id,
-          business_name,
-          provider_type,
-          description,
-          rating_average,
-          rating_count,
-          is_verified,
-          district,
-          thana
-        `)
-        .order('rating_average', { ascending: false });
+      setError(null);
+      try {
+        let query = supabase
+          .from('provider_profiles')
+          .select(`
+            id,
+            public_name,
+            provider_type,
+            description,
+            verification_status,
+            public_address
+          `)
+          .eq('verification_status', 'verified')
+          .order('public_name', { ascending: true });
 
-      if (typeFilter !== 'all') {
-        query = query.eq('provider_type', typeFilter);
+        if (typeFilter !== 'all') {
+          query = query.eq('provider_type', typeFilter);
+        }
+
+        const { data, error: queryError } = await query;
+        if (queryError) throw queryError;
+        setProviders(data || []);
+      } catch {
+        setError('We could not load care providers. Check your connection and try again.');
+      } finally {
+        setLoading(false);
       }
-
-      const { data } = await query;
-      setProviders(data || []);
-      setLoading(false);
     }
     loadProviders();
-  }, [typeFilter]);
+  }, [typeFilter, retryKey]);
 
-  const providerTypes = [
-    { key: 'all', label: 'All Services' },
-    { key: 'veterinary_clinic', label: 'Veterinary' },
-    { key: 'trainer', label: 'Trainers' },
-    { key: 'groomer', label: 'Grooming' },
-    { key: 'shelter', label: 'Shelters' },
-    { key: 'boarding', label: 'Boarding' },
-  ];
+  const providerTypeLabels: Record<ProviderTypeFilter, string> = {
+    all: 'All Services',
+    veterinarian: 'Veterinary',
+    clinic: 'Clinics',
+    trainer: 'Trainers',
+    groomer: 'Grooming',
+    boarding: 'Boarding',
+    other: 'Other',
+  };
+  const providerTypes = PROVIDER_TYPES.map((key) => ({ key, label: providerTypeLabels[key] }));
 
   return (
     <View style={styles.container}>
       {/* Category Filter Bar */}
       <View style={styles.filterContainer}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll} accessibilityRole="radiogroup">
           {providerTypes.map((pt) => (
             <TouchableOpacity
               key={pt.key}
@@ -78,7 +102,8 @@ export default function MobileProvidersScreen() {
                 typeFilter === pt.key && styles.chipActive,
               ]}
               onPress={() => setTypeFilter(pt.key)}
-              accessibilityRole="button"
+              accessibilityRole="radio"
+              accessibilityState={{ selected: typeFilter === pt.key }}
               accessibilityLabel={`Filter by ${pt.label}`}
             >
               <Text
@@ -98,6 +123,8 @@ export default function MobileProvidersScreen() {
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#245B45" />
         </View>
+      ) : error ? (
+        <MobileLoadError message={error} onRetry={() => setRetryKey((value) => value + 1)} />
       ) : (
         <FlatList
           data={providers}
@@ -116,17 +143,12 @@ export default function MobileProvidersScreen() {
             <View style={styles.card} accessible={true}>
               <View style={styles.cardHeader}>
                 <View style={styles.titleContainer}>
-                  <Text style={styles.businessName}>{item.business_name}</Text>
-                  {item.is_verified && (
+                  <Text style={styles.businessName}>{item.public_name}</Text>
+                  {item.verification_status === 'verified' && (
                     <View style={styles.verifiedBadge}>
                       <Text style={styles.verifiedText}>✓ Verified</Text>
                     </View>
                   )}
-                </View>
-                <View style={styles.ratingBadge}>
-                  <Text style={styles.ratingText}>
-                    ⭐ {item.rating_average ? item.rating_average.toFixed(1) : 'New'}
-                  </Text>
                 </View>
               </View>
 
@@ -140,12 +162,13 @@ export default function MobileProvidersScreen() {
 
               <View style={styles.cardFooter}>
                 <Text style={styles.locationText}>
-                  📍 {item.thana ? `${item.thana}, ` : ''}{item.district || 'Dhaka'}
+                  📍 {item.public_address || 'Location not shared'}
                 </Text>
                 <TouchableOpacity
                   style={styles.bookButton}
+                  onPress={() => router.push(getAppointmentRequestPath(item.id))}
                   accessibilityRole="button"
-                  accessibilityLabel={`Book appointment with ${item.business_name}`}
+                  accessibilityLabel={`Book appointment with ${item.public_name}`}
                 >
                   <Text style={styles.bookButtonText}>Book Appointment</Text>
                 </TouchableOpacity>

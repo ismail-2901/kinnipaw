@@ -1,45 +1,58 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, View, FlatList, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { StyleSheet, Text, View, FlatList, ActivityIndicator, TouchableOpacity, ScrollView } from 'react-native';
+import { useRouter } from 'expo-router';
 import { supabase } from '../../../lib/supabase';
+import { getAnimalDetailPath } from '../../../lib/navigation';
+import { MobileLoadError } from '../../../components/MobileLoadError';
 
 export default function MobileAdoptionScreen() {
+  const router = useRouter();
   const [listings, setListings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
   const [selectedSpecies, setSelectedSpecies] = useState('all');
 
   useEffect(() => {
     async function loadListings() {
       setLoading(true);
-      const { data } = await supabase
-        .from('adoption_listings')
-        .select(`
-          id,
-          description,
-          fee_description,
-          listing_status,
-          created_at,
-          lister:profiles(display_name, city, area_label),
-          animal:animals(
+      setError(null);
+      try {
+        const { data, error: queryError } = await supabase
+          .from('adoption_listings')
+          .select(`
             id,
-            name,
-            sex,
-            size_category,
-            species:species(common_name),
-            breed:breeds(name)
-          )
-        `)
-        .eq('listing_status', 'active')
-        .order('created_at', { ascending: false });
+            description,
+            fee_description,
+            listing_status,
+            created_at,
+            lister:profiles(display_name, city, area_label),
+            animal:animals(
+              id,
+              name,
+              sex,
+              size_category,
+              species:species(common_name, slug),
+              breed:breeds(name)
+            )
+          `)
+          .eq('listing_status', 'active')
+          .order('created_at', { ascending: false });
 
-      setListings(data || []);
-      setLoading(false);
+        if (queryError) throw queryError;
+        setListings(data || []);
+      } catch {
+        setError('We could not load adoption listings. Check your connection and try again.');
+      } finally {
+        setLoading(false);
+      }
     }
     loadListings();
-  }, []);
+  }, [retryKey]);
 
   const filtered = listings.filter((l) => {
     if (selectedSpecies === 'all') return true;
-    return l.animal?.species?.common_name?.toLowerCase() === selectedSpecies;
+    return l.animal?.species?.slug === selectedSpecies;
   });
 
   const filterOptions = [
@@ -58,32 +71,43 @@ export default function MobileAdoptionScreen() {
       </View>
 
       {/* Filter bar */}
-      <View style={styles.filterRow}>
-        {filterOptions.map((opt) => (
-          <TouchableOpacity
-            key={opt.value}
-            onPress={() => setSelectedSpecies(opt.value)}
-            style={[
-              styles.filterPill,
-              selectedSpecies === opt.value && styles.activeFilterPill,
-            ]}
-          >
-            <Text
+      <View style={styles.filterBar}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}
+          accessibilityRole="radiogroup"
+        >
+          {filterOptions.map((opt) => (
+            <TouchableOpacity
+              key={opt.value}
+              onPress={() => setSelectedSpecies(opt.value)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: selectedSpecies === opt.value }}
               style={[
-                styles.filterText,
-                selectedSpecies === opt.value && styles.activeFilterText,
+                styles.filterPill,
+                selectedSpecies === opt.value && styles.activeFilterPill,
               ]}
             >
-              {opt.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
+              <Text
+                style={[
+                  styles.filterText,
+                  selectedSpecies === opt.value && styles.activeFilterText,
+                ]}
+              >
+                {opt.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
       </View>
 
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#245B45" />
         </View>
+      ) : error ? (
+        <MobileLoadError message={error} onRetry={() => setRetryKey((value) => value + 1)} />
       ) : (
         <FlatList
           data={filtered}
@@ -122,7 +146,16 @@ export default function MobileAdoptionScreen() {
                 <Text style={styles.locationText}>
                   📍 {item.lister?.area_label || item.lister?.city || 'Bangladesh'}
                 </Text>
-                <TouchableOpacity style={styles.actionButton}>
+                <TouchableOpacity
+                  style={styles.actionButton}
+                  onPress={() => {
+                    const animalId = item.animal?.id;
+                    if (animalId) router.push(getAnimalDetailPath(animalId));
+                  }}
+                  disabled={!item.animal?.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${item.animal?.name || 'animal'} details`}
+                >
                   <Text style={styles.actionButtonText}>View Details</Text>
                 </TouchableOpacity>
               </View>
@@ -162,14 +195,16 @@ const styles = StyleSheet.create({
     color: '#66856C',
     marginTop: 2,
   },
+  filterBar: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E8E6E0',
+  },
   filterRow: {
     flexDirection: 'row',
     paddingHorizontal: 16,
     paddingVertical: 10,
     gap: 8,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E8E6E0',
   },
   filterPill: {
     paddingHorizontal: 12,

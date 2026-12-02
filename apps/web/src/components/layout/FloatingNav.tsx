@@ -180,6 +180,7 @@ export function FloatingNav() {
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? 'page' : undefined}
                   className={`flex items-center gap-1 xl:gap-1.5 whitespace-nowrap rounded-full px-2 xl:px-2.5 py-1.5 text-[11px] xl:text-xs font-semibold transition-all duration-200 ${
                     active
                       ? isRescue
@@ -300,6 +301,7 @@ export function FloatingNav() {
                 key={item.href}
                 href={item.href}
                 onClick={() => setDrawerOpen(false)}
+                aria-current={active ? 'page' : undefined}
                 className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 text-[10px] font-semibold transition-all duration-200 ${
                   active
                     ? isRescue
@@ -318,9 +320,9 @@ export function FloatingNav() {
             onClick={() => setDrawerOpen((prev) => !prev)}
             aria-expanded={drawerOpen}
             aria-controls="kinnipaw-mobile-drawer"
-            aria-label="Open ecosystem menu"
+            aria-label={drawerOpen ? 'Close ecosystem menu' : 'Open ecosystem menu'}
             className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 text-[10px] font-semibold transition-all duration-200 cursor-pointer ${
-              drawerOpen ? 'bg-[#245B45] text-white shadow-sm' : 'text-[#36453E] hover:bg-white/60'
+              drawerOpen ? 'bg-white/90 text-[#245B45] ring-1 ring-[#245B45]/20' : 'text-[#36453E] hover:bg-white/60'
             }`}
           >
             {drawerOpen ? <XIcon size={18} className="shrink-0" /> : <MenuIcon size={18} className="shrink-0" />}
@@ -336,7 +338,7 @@ export function FloatingNav() {
           role="dialog"
           aria-modal="true"
           aria-label="Explore KINNIPAW navigation"
-          className="lg:hidden fixed inset-0 z-40 flex items-end justify-center bg-[#17211D]/25 backdrop-blur-sm p-3 pb-24"
+          className="lg:hidden fixed inset-0 z-[60] flex items-end justify-center bg-[#17211D]/25 backdrop-blur-sm p-3 pb-24"
         >
           <div
             className="fixed inset-0"
@@ -377,6 +379,7 @@ export function FloatingNav() {
                     key={item.href}
                     href={item.href}
                     onClick={() => setDrawerOpen(false)}
+                    aria-current={active ? 'page' : undefined}
                     className={`flex items-center gap-2 rounded-2xl px-3 py-2.5 text-[11px] sm:text-xs font-semibold transition min-w-0 ${
                       active
                         ? 'bg-[#245B45] text-white shadow-sm'

@@ -1595,3 +1595,13 @@ export interface Database {
     Enums: Record<string, never>;
   };
 }
+
+type SupabaseCompatibleTables<Tables> = {
+  [TableName in keyof Tables]: Tables[TableName] & { Relationships: [] };
+};
+
+export type SupabaseDatabase = Omit<Database, 'public'> & {
+  public: Omit<Database['public'], 'Tables'> & {
+    Tables: SupabaseCompatibleTables<Database['public']['Tables']>;
+  };
+};

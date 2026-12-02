@@ -2,32 +2,53 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, ScrollView, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
+import { MobileLoadError } from '../../components/MobileLoadError';
 
 export default function AnimalDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [animal, setAnimal] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     async function loadAnimal() {
-      if (!id) return;
-      const { data } = await supabase
-        .from('animals')
-        .select('*, species(name), breeds(name)')
-        .eq('id', id)
-        .single();
+      if (!id) {
+        setError('This animal profile link is incomplete.');
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      setError(null);
+      try {
+        const { data, error: queryError } = await supabase
+          .from('animals')
+          .select('*, species(name), breeds(name)')
+          .eq('id', id)
+          .single();
 
-      setAnimal(data);
-      setLoading(false);
+        if (queryError) throw queryError;
+        setAnimal(data);
+      } catch {
+        setError('We could not load this animal profile. Check your connection and try again.');
+      } finally {
+        setLoading(false);
+      }
     }
     loadAnimal();
-  }, [id]);
+  }, [id, retryKey]);
 
   if (loading) {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color="#245B45" />
       </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <MobileLoadError message={error} onRetry={() => setRetryKey((value) => value + 1)} />
     );
   }
 

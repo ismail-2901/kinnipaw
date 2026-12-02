@@ -221,3 +221,25 @@ This register records all open and resolved architectural, product, governance, 
 **Raised:** 2026-11-08  
 **Blocking:** None (resolved; unblocks milestone gating).  
 **Notes:** Preserves initial 43-table foundation and prevents scope creep.
+
+---
+
+## OQ-022: M0 Gate and Current Mobile Audit Authority
+**Status:** RESOLVED
+**Resolution:** Owner confirmed on 2026-12-03 to proceed with the requested one-by-one mobile audit and fixes under the M0/M10 approvals recorded in `M0_READINESS_REPORT.md` and the M10 delivery reports. Treat the contrary `DOCUMENTATION_AUDIT.md` and `START_HERE.md` status text as stale for this maintenance task; do not modify the preserved `docs/source/` archive.
+**Raised:** 2026-12-03
+**Competing positions:**
+- `docs/roadmap/DOCUMENTATION_AUDIT.md` says M0 is PARTIAL and owner approval is required before M1; it lists unresolved schema, API, hosting and documentation gaps.
+- `docs/roadmap/M0_READINESS_REPORT.md` says M0 PASS with owner approval granted, while also claiming no application code exists.
+- `docs/roadmap/RELEASE_NOTES_M10.md`, `docs/roadmap/FINAL_DELIVERY_REPORT.md`, and `docs/roadmap/TASKS.md` report M1-M10 and PB-001-PB-120 complete; the repository contains `apps/mobile`, `apps/web`, packages and migrations.
+- `docs/START_HERE.md` still describes a documentation-only starter with no product code.
+**Impact:** The records disagree on whether the documentation gate was approved and whether the existing app is an approved post-M10 implementation. This affected authorization to audit and edit `apps/mobile` under `AGENTS.md` section 12-13.
+**Blocking:** None for the authorized mobile maintenance task.
+**Notes:** The mobile audit is post-M10 maintenance; update task traceability with each verified defect and fix.
+
+## OQ-023: Phone-Reachable API Host for Mobile Actions
+**Status:** RESOLVED FOR CURRENT DEVELOPMENT NETWORK
+**Resolution:** The ignored local `apps/mobile/.env` now points both the Next.js API and local Supabase URLs at the development computer's LAN host. The host is environment-specific and is intentionally not committed; update it if the computer's LAN address changes.
+**Evidence:** `apps/mobile/lib/api.ts` uses `EXPO_PUBLIC_API_URL` for animal registration, appointments, messaging, and Care Assistant. The Expo Supabase client also needs a phone-reachable `EXPO_PUBLIC_SUPABASE_URL`. Both are configured locally; the `.env.example` and environment guide document the LAN requirement.
+**Impact:** The host choice is resolved for this workstation. Phone end-to-end checks still require local Next.js and Supabase services to be running and the phone to share the development computer's network.
+**Blocking:** Live API/Supabase phone verification until the local services are started. Static checks and bundle exports remain independently verifiable.

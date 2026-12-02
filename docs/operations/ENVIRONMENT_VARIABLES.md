@@ -37,9 +37,9 @@ This document specifies all environment variables utilized across the KINNIPAW m
 
 | Variable Name | Scope / Bundle | Required | Example Placeholder | Purpose & Description |
 |---|---|---|---|---|
-| `EXPO_PUBLIC_SUPABASE_URL` | Public Mobile Bundle | Yes | `https://xyzprojectref.supabase.co` | Public Supabase endpoint for mobile client authentication and data queries. |
+| `EXPO_PUBLIC_SUPABASE_URL` | Public Mobile Bundle | Yes | `https://xyzprojectref.supabase.co` | Public Supabase endpoint for mobile client authentication and data queries. For local physical-phone testing, use the development computer's reachable LAN host and keep the phone on the same network. |
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY`| Public Mobile Bundle | Yes | `eyJh...anon-token...` | Public Supabase anonymous key for mobile client queries. |
-| `EXPO_PUBLIC_API_URL` | Public Mobile Bundle | Yes | `https://kinnipaw.com/api/v1` | Base URL for custom Next.js API endpoints consumed by mobile app. |
+| `EXPO_PUBLIC_API_URL` | Public Mobile Bundle | API actions | `http://<phone-reachable-host>:3000/api/v1` | Base URL for authenticated Next.js API requests such as animal registration, appointments, and messages. Physical phones need a reachable LAN or deployed host; `localhost` points to the phone itself. |
 | `EXPO_PUBLIC_PROJECT_ID` | Public Mobile Bundle | No | `your-expo-project-uuid` | EAS project ID for Expo push notifications and telemetry. |
 
 ---

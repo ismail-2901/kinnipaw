@@ -53,6 +53,30 @@ export default function RootLayout() {
             title: 'Animal Profile',
           }}
         />
+        <Stack.Screen
+          name="animal/new"
+          options={{
+            title: 'Register Animal',
+          }}
+        />
+        <Stack.Screen
+          name="appointments/new"
+          options={{
+            title: 'Request Appointment',
+          }}
+        />
+        <Stack.Screen
+          name="lost-found/[id]"
+          options={{
+            title: 'Lost & Found Report',
+          }}
+        />
+        <Stack.Screen
+          name="messages/[id]"
+          options={{
+            title: 'Conversation',
+          }}
+        />
       </Stack>
     </>
   );

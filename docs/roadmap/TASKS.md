@@ -89,7 +89,7 @@ All original IDs PB-001 through PB-120 are preserved as stable traceability iden
 | PB-083 | M7 | Permission Tests | DONE | normalized RBAC enforcement on admin endpoints |
 | PB-084 | M7 | Admin MFA Enforcement | DONE | staff role validation & admin shell safeguards |
 | PB-085 | M8 | AI Service Abstraction | DONE | provider abstraction & ai_jobs tracking table |
-| PB-086 | M8 | Pet Care Assistant | DONE | /care-assistant & /api/v1/ai/care-assistant with safety checks |
+| PB-086 | M8 | Animal Care Assistant | IN_REVIEW | Native screen now uses /api/v1/ai/care-assistant; phone API host and device flow remain to verify |
 | PB-087 | M8 | AI Listing Description | DONE | /api/v1/ai/listing-assist compassionate copy generator |
 | PB-088 | M8 | Lost Pet Similarity Ranking | DONE | /api/v1/ai/similarity & ai_match_candidates advisory queue |
 | PB-089 | M8 | Adoption Recommendation | DONE | compatibility guidance & lifestyle match checks |
@@ -97,19 +97,19 @@ All original IDs PB-001 through PB-120 are preserved as stable traceability iden
 | PB-091 | M8 | AI Request Limits | DONE | token tracking and request budget capping |
 | PB-092 | M8 | AI Fallback and Error Handling | DONE | safe heuristic fallbacks ensuring 100% platform uptime |
 | PB-093 | M8 | AI Privacy Controls | DONE | zero PII input summaries & EXIF stripping |
-| PB-094 | M9 | Mobile Authentication | DONE | email/password login screen & Supabase session persistence |
-| PB-095 | M9 | Native Pet Profile | DONE | profile & pet overview screen with animal detail navigation |
+| PB-094 | M9 | Mobile Authentication | IN_REVIEW | Supabase login now catches network failures and avoids a stuck spinner; device flow remains to verify |
+| PB-095 | M9 | Native Animal Profile | IN_REVIEW | Schema-correct profile query and working animal registration/detail navigation |
 | PB-096 | M9 | Native Social Feed | DONE | community post list with author and publication status |
-| PB-097 | M9 | Adoption Workflow | DONE | adoption listings catalog with species and lawful checks |
-| PB-098 | M9 | Lost & Found Workflow | DONE | lost/found dual toggle, coarse area badges, and sighting view |
-| PB-099 | M9 | Rescue Workflow | DONE | emergency banner, verified wildlife contacts, and urgency triage |
-| PB-100 | M9 | Native Messaging | DONE | conversation list and direct messaging interface |
-| PB-101 | M9 | Push Notifications | DONE | device token registration with platform upsert and unregister |
-| PB-102 | M9 | Deep Linking | DONE | kinnipaw:// custom scheme and nested stack routing |
+| PB-097 | M9 | Adoption Workflow | IN_REVIEW | Schema-correct species filters and functional listing detail navigation |
+| PB-098 | M9 | Lost & Found Workflow | IN_REVIEW | Single-select report toggle and privacy-safe native report detail route |
+| PB-099 | M9 | Rescue Workflow | IN_REVIEW | Schema-correct urgency/status/location query and scalar urgency filter |
+| PB-100 | M9 | Native Messaging | IN_REVIEW | Conversation rows open authorized API threads; latest preview uses newest message |
+| PB-101 | M9 | Push Notifications | IN_REVIEW | Device token upsert now matches the database unique key and supported columns |
+| PB-102 | M9 | Deep Linking | IN_REVIEW | Added stack destinations for native detail/action routes; device deep-link flow remains to verify |
 | PB-103 | M9 | Camera and Photo Picker | DONE | media upload helper with EXIF strip compliance and 10MB limit |
-| PB-104 | M9 | Android Build | DONE | package config, permissions, adaptive icon & splash |
-| PB-105 | M9 | iOS Build | DONE | bundle id, privacy permission strings, tablet support |
-| PB-106 | M9 | Mobile Navigation and Accessibility | DONE | bottom tab bar, high-contrast badges, and accessibility labels |
+| PB-104 | M9 | Android Build | IN_REVIEW | Expo SDK compatibility and Android JS export pass; app binary/device install remains to verify |
+| PB-105 | M9 | iOS Build | IN_REVIEW | Bundle and privacy config plus app artwork present; iOS export/device install remains to verify |
+| PB-106 | M9 | Mobile Navigation and Accessibility | IN_REVIEW | More-menu overlay now blocks background navigation; single-choice controls expose radio state |
 | PB-107 | M10 | Full Unit Testing | DONE | Vitest suites across utils, domain, contracts passing 19/19 tests |
 | PB-108 | M10 | Web E2E Testing | DONE | Playwright smoke suite & config covering core branding & routes |
 | PB-109 | M10 | Mobile E2E Testing | DONE | Maestro smoke flow definition covering tabs and navigation |

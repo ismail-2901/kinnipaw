@@ -10,56 +10,61 @@ import {
 } from 'react-native';
 import { supabase } from '../../../lib/supabase';
 import { OFFICIAL_WILDLIFE_EMERGENCY_CONFIG } from '@kinnipaw/config';
+import {
+  ACTIVE_RESCUE_STATUSES,
+  RESCUE_CASE_SELECT,
+  RESCUE_URGENCY_FILTERS,
+  type RescueUrgencyFilter,
+} from '../../../lib/rescue-cases';
+import { MobileLoadError } from '../../../components/MobileLoadError';
 
 interface RescueCaseItem {
   id: string;
   species: { common_name: string } | null;
-  urgency_level: 'critical' | 'high' | 'moderate' | 'low';
-  title: string;
+  urgency: 'critical' | 'high' | 'medium' | 'low';
   description: string;
-  status: string;
-  last_seen_area_label: string;
+  case_status: string;
+  location_area_label: string | null;
   created_at: string;
 }
 
 export default function MobileRescueScreen() {
   const [cases, setCases] = useState<RescueCaseItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [urgencyFilter, setUrgencyFilter] = useState<string>('all');
+  const [urgencyFilter, setUrgencyFilter] = useState<RescueUrgencyFilter>('all');
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     async function loadRescueCases() {
       setLoading(true);
-      let query = supabase
-        .from('rescue_cases')
-        .select(`
-          id,
-          urgency_level,
-          title,
-          description,
-          status,
-          last_seen_area_label,
-          created_at,
-          species:species(common_name)
-        `)
-        .order('created_at', { ascending: false });
+      setError(null);
+      try {
+        let query = supabase
+          .from('rescue_cases')
+          .select(RESCUE_CASE_SELECT)
+          .in('case_status', [...ACTIVE_RESCUE_STATUSES])
+          .order('created_at', { ascending: false });
 
-      if (urgencyFilter !== 'all') {
-        query = query.eq('urgency_level', urgencyFilter);
+        if (urgencyFilter !== 'all') {
+          query = query.eq('urgency', urgencyFilter);
+        }
+
+        const { data, error: queryError } = await query;
+        if (queryError) throw queryError;
+        const formatted = (data || []).map((item: any) => ({
+          ...item,
+          species: Array.isArray(item.species) ? item.species[0] : item.species,
+        }));
+        setCases(formatted);
+      } catch {
+        setError('We could not load rescue cases. Check your connection and try again.');
+      } finally {
+        setLoading(false);
       }
-
-      const { data } = await query;
-      // Handle Supabase join array or object format
-      const formatted = (data || []).map((item: any) => ({
-        ...item,
-        species: Array.isArray(item.species) ? item.species[0] : item.species,
-      }));
-
-      setCases(formatted);
-      setLoading(false);
     }
     loadRescueCases();
-  }, [urgencyFilter]);
+  }, [urgencyFilter, retryKey]);
 
   const getUrgencyBadgeStyle = (level: string) => {
     switch (level) {
@@ -67,8 +72,8 @@ export default function MobileRescueScreen() {
         return { bg: '#FEE2E2', text: '#991B1B', label: 'CRITICAL' };
       case 'high':
         return { bg: '#FEF3C7', text: '#92400E', label: 'HIGH URGENCY' };
-      case 'moderate':
-        return { bg: '#E0EDE6', text: '#245B45', label: 'MODERATE' };
+      case 'medium':
+        return { bg: '#E0EDE6', text: '#245B45', label: 'MEDIUM' };
       default:
         return { bg: '#F3F4F6', text: '#4B5563', label: 'ROUTINE' };
     }
@@ -90,8 +95,8 @@ export default function MobileRescueScreen() {
 
       {/* Urgency Filter Chips */}
       <View style={styles.filterContainer}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
-          {['all', 'critical', 'high', 'moderate'].map((level) => (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll} accessibilityRole="radiogroup">
+          {RESCUE_URGENCY_FILTERS.map((level) => (
             <TouchableOpacity
               key={level}
               style={[
@@ -99,7 +104,8 @@ export default function MobileRescueScreen() {
                 urgencyFilter === level && styles.chipActive,
               ]}
               onPress={() => setUrgencyFilter(level)}
-              accessibilityRole="button"
+              accessibilityRole="radio"
+              accessibilityState={{ selected: urgencyFilter === level }}
               accessibilityLabel={`Filter by urgency ${level}`}
             >
               <Text
@@ -119,6 +125,8 @@ export default function MobileRescueScreen() {
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#245B45" />
         </View>
+      ) : error ? (
+        <MobileLoadError message={error} onRetry={() => setRetryKey((value) => value + 1)} />
       ) : (
         <FlatList
           data={cases}
@@ -129,16 +137,18 @@ export default function MobileRescueScreen() {
               <Text style={styles.emptyIcon}>🛡️</Text>
               <Text style={styles.emptyTitle}>No active rescue cases</Text>
               <Text style={styles.emptySubtitle}>
-                No incidents reported under this filter. All animals are safe.
+                No incidents are currently reported under this filter.
               </Text>
             </View>
           }
           renderItem={({ item }) => {
-            const urgency = getUrgencyBadgeStyle(item.urgency_level);
+            const urgency = getUrgencyBadgeStyle(item.urgency);
             return (
               <View style={styles.card} accessible={true}>
                 <View style={styles.cardHeader}>
-                  <Text style={styles.cardTitle}>{item.title}</Text>
+                  <Text style={styles.cardTitle}>
+                    {item.species?.common_name ? `${item.species.common_name} rescue request` : 'Animal rescue request'}
+                  </Text>
                   <View style={[styles.badge, { backgroundColor: urgency.bg }]}>
                     <Text style={[styles.badgeText, { color: urgency.text }]}>
                       {urgency.label}
@@ -156,10 +166,10 @@ export default function MobileRescueScreen() {
 
                 <View style={styles.cardFooter}>
                   <Text style={styles.locationText}>
-                    📍 {item.last_seen_area_label || 'Area reported'}
+                    📍 {item.location_area_label || 'Area reported'}
                   </Text>
                   <Text style={styles.statusText}>
-                    Status: {item.status.toUpperCase()}
+                    Status: {item.case_status.replace('_', ' ').toUpperCase()}
                   </Text>
                 </View>
               </View>
