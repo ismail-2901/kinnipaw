@@ -201,4 +201,4 @@ This register records all architectural, product, governance, and operational de
 **Raised:** 2026-12-03
 **Resolution:** At the owner's direction, the ignored local `apps/mobile/.env` now points the Next.js API and local Supabase clients to the development computer's detected LAN host. The address stays out of tracked files and must be refreshed if the LAN address changes.
 **Context:** Physical phones treat `localhost` as the phone itself, so both API and Supabase URLs need a phone-reachable host.
-**Impact:** Host selection is resolved for this workstation. End-to-end checks remain pending until the local Next.js and Supabase services are running and reachable from the phone.
+**Impact:** Host selection is resolved for this workstation. Local Supabase health and authenticated API smoke flows pass via the configured LAN host, and Expo Metro serves a bundle containing that host. A real phone connection and in-app interaction still need verification.

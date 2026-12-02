@@ -89,7 +89,7 @@ All original IDs PB-001 through PB-120 are preserved as stable traceability iden
 | PB-083 | M7 | Permission Tests | DONE | normalized RBAC enforcement on admin endpoints |
 | PB-084 | M7 | Admin MFA Enforcement | DONE | staff role validation & admin shell safeguards |
 | PB-085 | M8 | AI Service Abstraction | DONE | provider abstraction & ai_jobs tracking table |
-| PB-086 | M8 | Animal Care Assistant | IN_REVIEW | Native screen now uses /api/v1/ai/care-assistant; phone API host and device flow remain to verify |
+| PB-086 | M8 | Animal Care Assistant | IN_REVIEW | Native screen uses /api/v1/ai/care-assistant; invalid payload returns 422 locally; no provider call or device flow verified |
 | PB-087 | M8 | AI Listing Description | DONE | /api/v1/ai/listing-assist compassionate copy generator |
 | PB-088 | M8 | Lost Pet Similarity Ranking | DONE | /api/v1/ai/similarity & ai_match_candidates advisory queue |
 | PB-089 | M8 | Adoption Recommendation | DONE | compatibility guidance & lifestyle match checks |
@@ -97,13 +97,13 @@ All original IDs PB-001 through PB-120 are preserved as stable traceability iden
 | PB-091 | M8 | AI Request Limits | DONE | token tracking and request budget capping |
 | PB-092 | M8 | AI Fallback and Error Handling | DONE | safe heuristic fallbacks ensuring 100% platform uptime |
 | PB-093 | M8 | AI Privacy Controls | DONE | zero PII input summaries & EXIF stripping |
-| PB-094 | M9 | Mobile Authentication | IN_REVIEW | Supabase login now catches network failures and avoids a stuck spinner; device flow remains to verify |
-| PB-095 | M9 | Native Animal Profile | IN_REVIEW | Schema-correct profile query and working animal registration/detail navigation |
+| PB-094 | M9 | Mobile Authentication | IN_REVIEW | Network failures show an error and release the spinner; local authenticated API flow passes, native device login remains to verify |
+| PB-095 | M9 | Native Animal Profile | IN_REVIEW | Schema-correct profile query and animal registration/detail navigation; authenticated local create/list/delete API flow returned 201/200/200 |
 | PB-096 | M9 | Native Social Feed | DONE | community post list with author and publication status |
 | PB-097 | M9 | Adoption Workflow | IN_REVIEW | Schema-correct species filters and functional listing detail navigation |
 | PB-098 | M9 | Lost & Found Workflow | IN_REVIEW | Single-select report toggle and privacy-safe native report detail route |
 | PB-099 | M9 | Rescue Workflow | IN_REVIEW | Schema-correct urgency/status/location query and scalar urgency filter |
-| PB-100 | M9 | Native Messaging | IN_REVIEW | Conversation rows open authorized API threads; latest preview uses newest message |
+| PB-100 | M9 | Native Messaging | IN_REVIEW | Conversation rows open authorized API threads; list endpoint returns 200 locally and invalid create payload returns 422 |
 | PB-101 | M9 | Push Notifications | IN_REVIEW | Device token upsert now matches the database unique key and supported columns |
 | PB-102 | M9 | Deep Linking | IN_REVIEW | Added stack destinations for native detail/action routes; device deep-link flow remains to verify |
 | PB-103 | M9 | Camera and Photo Picker | DONE | media upload helper with EXIF strip compliance and 10MB limit |

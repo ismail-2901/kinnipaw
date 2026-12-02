@@ -25,7 +25,7 @@ This document specifies all environment variables utilized across the KINNIPAW m
 | Variable Name | Scope / Bundle | Required | Example Placeholder | Purpose & Description |
 |---|---|---|---|---|
 | `NEXT_PUBLIC_APP_URL` | Client & Server | Yes | `https://kinnipaw.com` | Canonical base URL for web application, SEO, and deep-link generation. |
-| `NEXT_PUBLIC_SUPABASE_URL` | Client & Server | Yes | `https://xyzprojectref.supabase.co` | Public Supabase project REST and Realtime gateway URL. |
+| `NEXT_PUBLIC_SUPABASE_URL` | Client & Server | Yes | `https://xyzprojectref.supabase.co` | Public Supabase project REST and Realtime gateway URL. For local phone-browser testing, use the development computer's reachable LAN host and keep the phone on the same network. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Client & Server | Yes | `eyJh...anon-token...` | Public Supabase anonymous JWT key for client-side Auth and RLS-protected queries. |
 | `SUPABASE_SERVICE_ROLE_KEY` | **Server-Only** | Yes | `eyJh...service-role-token...` | Privileged Supabase key bypassing RLS. Restricted strictly to admin scripts and webhooks. |
 | `DATABASE_URL` | **Server-Only** | Yes | `postgresql://postgres:password@localhost:54322/postgres` | Direct PostgreSQL connection string for database migrations and connection poolers. |

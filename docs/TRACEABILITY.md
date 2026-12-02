@@ -230,8 +230,8 @@ This log documents the 9 substantive technical and architectural conflicts ident
 
 | Finding | Requirement / Task | Status | Evidence |
 |---------|--------------------|--------|----------|
-| Expo SDK/module alignment, web dependencies, and required Expo image assets | POS-010, POS-058, POS-062; PB-012, PB-104, PB-105 | IN_REVIEW | `PHONE_AUDIT_2026-12-03.md`; Expo compatibility check and Android/iOS/web exports pass |
-| Schema-correct native profile, adoption, lost/found, rescue, provider, and device-token flows | POS-016, POS-018, POS-034, POS-038, POS-043, POS-044, POS-058; PB-095, PB-097–PB-101 | IN_REVIEW | Query helpers and mobile error/retry states; see audit report |
+| Expo SDK/module alignment, web dependencies, and required Expo image assets | POS-010, POS-058, POS-062; PB-012, PB-104, PB-105 | IN_REVIEW | `PHONE_AUDIT_2026-12-03.md`; compatibility check, mobile Vitest (14 tests), and Android/iOS/web exports pass; device install remains |
+| Schema-correct native profile, adoption, lost/found, rescue, provider, and device-token flows | POS-016, POS-018, POS-034, POS-038, POS-043, POS-044, POS-058; PB-095, PB-097–PB-101 | IN_REVIEW | Query helpers and mobile error/retry states; local authenticated animal CRUD and list endpoint smoke checks pass; see audit report |
 | Native route actions and backend-backed care assistant | POS-053, POS-058; PB-086, PB-095, PB-098, PB-100 | IN_REVIEW | Functional route destinations and shared API calls; physical API host/device checks remain |
 | Responsive menu overlay and single-choice accessibility | POS-065; PB-106 | IN_REVIEW | Route semantics and radio selected state added; physical viewport interaction remains |
-| Phone-reachable API base URL for local use | POS-014, POS-058; PB-022, PB-086, PB-095, PB-100 | OPEN | `EXPO_PUBLIC_API_URL` is not present in the current Expo environment; see OQ-023 |
+| Phone-reachable API base URL for local use | POS-014, POS-058; PB-022, PB-086, PB-095, PB-100 | IN_REVIEW | Ignored local mobile/web environments and Metro bundle use the LAN host; Supabase health and authenticated local API smoke checks pass; physical-phone access remains unverified; see OQ-023 |

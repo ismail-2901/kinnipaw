@@ -34,10 +34,13 @@ The native adoption, rescue, provider, lost/found, appointment animal, and Care 
 - `expo export --platform web` — passed; generated `favicon.ico`.
 - `expo export --platform android` — passed; Android JS bundle emitted.
 - `expo export --platform ios` — passed; iOS JS bundle emitted.
-- Vitest was not rerun after the latest edits. No physical Android/iOS device or emulator reproduction was available, and no native app binary/install was built.
+- `apps/mobile`: Vitest — 6 files and 14 tests passed after the fixes.
+- With the isolated local Supabase stack, authenticated smoke checks passed: taxonomy GET 200, animal create/list/delete 201/200/200, and conversation/appointment/provider list GETs 200. Invalid appointment, conversation, and Care Assistant payloads returned 422. Temporary local users and animal data were removed; no external AI provider was called.
+- LAN checks returned HTTP 200 for the web home, Expo status/manifest, and Supabase Auth health endpoint. The Android Metro bundle was fetched through the LAN URL and contains the configured local API and Supabase hosts.
+- No Android emulator/`adb` or connected iOS device session was available, and the Playwright test package is not installed; direct screen/tap interaction has not been verified and no native binary/install was built.
 
 ## Remaining phone checks
 
-- The ignored local Expo environment now points both `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_SUPABASE_URL` at the development computer's LAN host. Port 3000 (Next.js) and port 54321 (local Supabase) were not listening during this audit, so live API/Supabase and physical-phone checks remain pending. The phone must share the computer's network; refresh the local host values if its LAN address changes. See OQ-023.
+- The ignored local Expo and web environments point their API/Supabase URLs at the development computer's LAN host. The isolated local Supabase stack, Next.js, and Expo Metro respond over that interface; authenticated API smoke flows pass. Keep a phone on the same network and refresh the ignored local host values if the computer's LAN address changes. See OQ-023.
 - Run the full interaction flow on a real 320–430 px device/browser, including opening/closing the responsive menu and verifying no underlying controls receive taps.
-- Run Android and iOS native installs after the target API host is configured.
+- Run Android and iOS native installs and validate login, navigation, filters, menu overlay, and API actions on real devices after device access is available.
