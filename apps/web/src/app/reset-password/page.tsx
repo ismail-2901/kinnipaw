@@ -144,12 +144,12 @@ export default function ResetPasswordPage() {
             <GlassAlert tone="warning" icon={<AlertTriangleIcon size={16} />}>
               <p className="font-semibold">Active reset session required</p>
               <p className="mt-1 text-sm">
-                This password reset link is missing, expired, or has already been used. Request a fresh link to continue.
+                This password reset session is missing, expired, or has already been used. Request a fresh 6-digit reset code to continue.
               </p>
             </GlassAlert>
             <GlassLinkButton href="/forgot-password" variant="primary" size="lg" className="w-full">
               <KeyIcon size={17} />
-              <span>Request New Reset Link</span>
+              <span>Request New Reset Code</span>
             </GlassLinkButton>
           </div>
         ) : (

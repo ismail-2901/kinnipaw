@@ -2,22 +2,25 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { formatPasswordResetErrorMessage } from '@/lib/auth/callback';
+import { OtpVerificationForm } from '@/components/auth/otp-verification-form';
 import { GlassAlert, GlassButton, GlassCard, GlassPageContainer } from '@/components/ui/liquid';
-import { AlertTriangleIcon, CheckCircleIcon, KeyIcon, PawIcon, ShieldCheckIcon } from '@/components/ui/icons';
+import { AlertTriangleIcon, KeyIcon, PawIcon, ShieldCheckIcon } from '@/components/ui/icons';
 
 export default function ForgotPasswordPage() {
+  const router = useRouter();
   const [email, setEmail] = useState('');
   const [linkExpiredMsg] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const p = new URLSearchParams(window.location.search);
     return p.get('reset_error') === 'link_expired'
-      ? 'Your reset link has expired or was already used. Request a new one below.'
+      ? 'Your previous reset link expired or was already used. Request a 6-digit reset code below.'
       : null;
   });
   const [loading, setLoading] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [otpPendingEmail, setOtpPendingEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -33,13 +36,11 @@ export default function ForgotPasswordPage() {
 
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
-      });
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail);
       if (error) {
         setErrorMsg(formatPasswordResetErrorMessage(error.message, error.status));
       } else {
-        setSent(true);
+        setOtpPendingEmail(cleanEmail);
       }
     } catch {
       setErrorMsg('Unable to connect. Please check your connection and try again.');
@@ -60,76 +61,71 @@ export default function ForgotPasswordPage() {
             <PawIcon size={26} />
           </Link>
           <h1 className="mt-4 text-2xl font-black tracking-tight text-[#17211D]">
-            Forgot your password?
+            {otpPendingEmail ? 'Enter reset code' : 'Forgot your password?'}
           </h1>
           <p className="mt-1 text-sm text-[#4E5D55]">
-            Enter your email and we&apos;ll send you a reset link.
+            {otpPendingEmail
+              ? 'Verify the 6-digit code from your email to choose a new password.'
+              : "Enter your email and we'll send you a 6-digit reset code."}
           </p>
         </div>
 
-        {linkExpiredMsg && (
-          <GlassAlert tone="warning" icon={<AlertTriangleIcon size={16} />} className="mb-5">
-            {linkExpiredMsg}
-          </GlassAlert>
-        )}
-
-        {errorMsg && (
-          <GlassAlert tone="danger" icon={<AlertTriangleIcon size={16} />} className="mb-5">
-            {errorMsg}
-          </GlassAlert>
-        )}
-
-        {sent ? (
-          <GlassAlert tone="success" icon={<CheckCircleIcon size={16} />} className="mb-5">
-            <p className="font-semibold">Check your inbox!</p>
-            <p className="mt-1 text-sm">
-              If an account exists for <strong>{email.trim().toLowerCase()}</strong>, a password reset link has been sent. Check your inbox and spam folder.
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setSent(false);
-                  setErrorMsg(null);
-                }}
-                className="font-bold text-[#245B45] underline cursor-pointer"
-              >
-                Use a different email
-              </button>
-              <Link href="/sign-in" className="font-semibold text-[#36453E] underline">
-                Back to Sign In →
-              </Link>
-            </div>
-          </GlassAlert>
+        {otpPendingEmail ? (
+          <OtpVerificationForm
+            email={otpPendingEmail}
+            purpose="recovery"
+            onVerified={() => {
+              router.push('/reset-password');
+              router.refresh();
+            }}
+            onChangeEmail={() => {
+              setOtpPendingEmail(null);
+              setErrorMsg(null);
+            }}
+          />
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label htmlFor="forgot-email" className="block text-xs font-bold uppercase tracking-wider text-[#36453E] mb-1.5">
-                Email address
-              </label>
-              <input
-                id="forgot-email"
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="liquid-input"
-                placeholder="guardian@example.com"
-              />
-            </div>
+          <>
+            {linkExpiredMsg && (
+              <GlassAlert tone="warning" icon={<AlertTriangleIcon size={16} />} className="mb-5">
+                {linkExpiredMsg}
+              </GlassAlert>
+            )}
 
-            <GlassButton
-              type="submit"
-              variant="primary"
-              size="lg"
-              disabled={loading}
-              className="w-full mt-2"
-            >
-              <KeyIcon size={17} />
-              <span>{loading ? 'Sending...' : 'Send Reset Link'}</span>
-            </GlassButton>
-          </form>
+            {errorMsg && (
+              <GlassAlert tone="danger" icon={<AlertTriangleIcon size={16} />} className="mb-5">
+                {errorMsg}
+              </GlassAlert>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label htmlFor="forgot-email" className="block text-xs font-bold uppercase tracking-wider text-[#36453E] mb-1.5">
+                  Email address
+                </label>
+                <input
+                  id="forgot-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="liquid-input"
+                  placeholder="guardian@example.com"
+                />
+              </div>
+
+              <GlassButton
+                type="submit"
+                variant="primary"
+                size="lg"
+                disabled={loading}
+                className="w-full mt-2"
+              >
+                <KeyIcon size={17} />
+                <span>{loading ? 'Sending code...' : 'Send 6-Digit Reset Code'}</span>
+              </GlassButton>
+            </form>
+          </>
         )}
 
         <div className="mt-6 flex items-center justify-center gap-2 rounded-2xl liquid-glass-subtle px-3 py-2.5 text-[11px] text-[#4E5D55]">

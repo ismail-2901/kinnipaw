@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  extractOtpDigits,
+  formatOtpVerifyErrorMessage,
   formatPasswordResetErrorMessage,
   formatSignUpErrorMessage,
+  isCompleteOtpCode,
   isUnconfirmedEmailError,
   parseEmailOtpType,
   resolveAuthRedirectPath,
@@ -65,5 +68,26 @@ describe('auth callback and registration helpers', () => {
     expect(formatPasswordResetErrorMessage('Error sending recovery email', 500)).toContain(
       'email server'
     );
+  });
+
+  it('extracts numeric OTP digits and validates 6-digit completion', () => {
+    expect(extractOtpDigits('12 34-56')).toBe('123456');
+    expect(extractOtpDigits('abc987654321')).toBe('987654');
+    expect(extractOtpDigits('')).toBe('');
+    expect(isCompleteOtpCode('123456')).toBe(true);
+    expect(isCompleteOtpCode(' 123456 ')).toBe(true);
+    expect(isCompleteOtpCode('12345')).toBe(false);
+    expect(isCompleteOtpCode('12345a')).toBe(false);
+    expect(isCompleteOtpCode(null)).toBe(false);
+  });
+
+  it('maps Supabase OTP verification errors to actionable user copy', () => {
+    expect(formatOtpVerifyErrorMessage('Token has expired or is invalid', 403)).toContain(
+      'Invalid or expired 6-digit code'
+    );
+    expect(formatOtpVerifyErrorMessage('Too many requests', 429)).toContain(
+      'Too many verification attempts'
+    );
+    expect(formatOtpVerifyErrorMessage(null)).toContain('Verification failed');
   });
 });

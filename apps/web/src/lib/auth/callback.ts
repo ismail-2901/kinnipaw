@@ -114,3 +114,59 @@ export function formatPasswordResetErrorMessage(
   if (msg) return msg;
   return 'Unable to send password reset email. Please try again.';
 }
+
+export const OTP_CODE_LENGTH = 6;
+export const OTP_RESEND_COOLDOWN_SECONDS = 60;
+
+/**
+ * Extracts only numeric digits from an OTP input or pasted string, capped at `length`.
+ */
+export function extractOtpDigits(
+  raw: string | null | undefined,
+  length = OTP_CODE_LENGTH
+): string {
+  if (!raw) return '';
+  return raw.replace(/\D/g, '').slice(0, length);
+}
+
+/**
+ * Returns true when the provided string contains an exact `length`-digit numeric OTP code.
+ */
+export function isCompleteOtpCode(
+  code: string | null | undefined,
+  length = OTP_CODE_LENGTH
+): boolean {
+  if (!code) return false;
+  return new RegExp(`^\\d{${length}}$`).test(code.trim());
+}
+
+/**
+ * Maps Supabase OTP verification errors to clear, actionable messages.
+ */
+export function formatOtpVerifyErrorMessage(
+  message?: string | null,
+  status?: number
+): string {
+  const msg = (message || '').trim();
+  const lower = msg.toLowerCase();
+
+  if (
+    status === 429 ||
+    lower.includes('rate limit') ||
+    lower.includes('too many')
+  ) {
+    return 'Too many verification attempts. Please wait a minute before trying again.';
+  }
+
+  if (
+    lower.includes('expired') ||
+    lower.includes('invalid') ||
+    lower.includes('otp') ||
+    lower.includes('token')
+  ) {
+    return 'Invalid or expired 6-digit code. Check your latest email or request a new code.';
+  }
+
+  if (msg) return msg;
+  return 'Verification failed. Please double-check the 6-digit code and try again.';
+}
